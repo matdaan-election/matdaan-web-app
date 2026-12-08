@@ -35,3 +35,15 @@ The free Atlas cluster is empty of electoral records. Assess capacity, retention
 Install the Python dependencies with python3 -m pip install -r requirements.txt in the interpreter used by the service. The admin panel stages .csv, .xls and .xlsx data in a child process. XLS and XLSX sheets must be named मतदाता सूची, Voter List or Voters. Serial number and a source voter name are required. The worker recognizes Hindi and English headers, validates a part number when present, and preserves names without transliteration. Limits per upload are 12 MiB and 50,000 source rows. XLSX files also have a decompression budget.
 
 POST /api/v1/admin/imports takes multipart fields assembly, part_no, mode, file and optional polling station name/address. An owner can read the job summary at /imports/:id and explicitly activate it with POST /imports/:id/confirm. Writes are staged under a fresh import ID. Activation compares the base data version and commits the pointer and audit record together. Append stages a copy of the active version before inserting new source rows. Older active versions remain available for recovery. Duplicate keys reject the staged version. Review stale staging jobs after process interruption. There is no public export endpoint. Parser checks run with python3 test/roll_test.py.
+
+## Single owner and voter assistance
+
+Render can provision the single owner during startup. Set ADMIN_EMAIL and ADMIN_INITIAL_PASSWORD together in the service's secret environment, deploy once, verify the owner can sign in, then remove both and redeploy. The bootstrap only inserts the fixed initial owner. Password changes revoke prior sessions. There is no public signup or reset flow.
+
+New client links use a URL fragment to keep the key out of HTTP request targets. The gate accepts legacy ?key= links and strips either form with replaceState. Only use legacy links if upstream query-string logging has been verified to redact the key.
+
+Individual voter lookup defaults to disabled. If the data controller has authorized in-person verification, set ASSISTED_LOOKUP_ENABLED=true. The owner checks the requester's identification and authority in person before issuing a ten-minute single-use code for one client, polling part and exact entry. The client redeems the code through POST /api/v1/client/voter-lookup. Rotation and replacement invalidate outstanding codes. Issuance is audited without recording the EPIC. Codes are stored hashed. Print, PNG and file sharing are initiated by the voter. No individual information appears in client directories or demographic filters.
+
+Tenant logos and banners are decoded and re-encoded as bounded WebP images, stored in MongoDB media_assets, and served only after an active client session check. Media is excluded from slips. Review database capacity and backup coverage before real uploads.
+
+Run isolated database integration checks with node integration/database.mjs; the test suite starts its own temporary replica set. Configure a Python virtual environment on PATH before executing workbook checks. Production Python dependencies are installed during Render's npm postinstall.

@@ -1,4 +1,5 @@
 import express from 'express';
+import {issueSlipCode} from './slips.js';
 import {saveImage} from './media.js';
 import {importRoutes} from './imports.js';
 import mongoose from 'mongoose';
@@ -44,6 +45,7 @@ export function management(){
     });
   });
   router.use((req,res,next)=>req.account.role==='owner'?next():res.sendStatus(403));
+  router.post('/voters/slip-grants',issueSlipCode);
   router.post('/media',express.json({limit:'1500kb'}),saveImage);
   router.get('/clients',async(req,res)=>{
     const {after}=z.strictObject({after:id.optional()}).parse(req.query);

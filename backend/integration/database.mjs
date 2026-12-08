@@ -46,6 +46,13 @@ try{
   assert.equal(await Voter.countDocuments({import_id:job.id}),1);
   assert.equal((await stage(csv+'1,duplicate\n')).status,409);
   assert.equal(String((await Part.findById(part.id)).active_import_id),job.id);
+  process.env.ASSISTED_LOOKUP_ENABLED='true';
+  const voter=await Voter.findOne({import_id:job.id});
+  voter.epic_no='SYNTHETIC-TEST-ONLY';await voter.save();
+  const issue=await create('voters/slip-grants',{client_id:client.id,part_id:part.id,epic_no:voter.epic_no,verified_in_person:true});
+  const slip=await req('client/voter-lookup',{code:issue.code},cookie);
+  assert.equal(slip.status,200);assert.equal((await slip.json()).sr_no,1);
+  assert.equal((await req('client/voter-lookup',{code:issue.code},cookie)).status,422);
   await create('clients/'+client.id+'/access',{action:'disable'});
   assert.equal((await req('client/parts',undefined,cookie)).status,401);
   console.log('Passed isolated session, hierarchy, subscription and transactional import checks');

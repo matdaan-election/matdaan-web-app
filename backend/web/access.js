@@ -1,5 +1,5 @@
 const query=new URL(location.href);
-const supplied=query.searchParams.get('key');
+const supplied=new URLSearchParams(query.hash.slice(1)).get('key')??query.searchParams.get('key');
 if(query.search || query.hash)history.replaceState(null,'',location.pathname);
 const admin=location.pathname.startsWith('/admin');
 const base='/api/v1/'+(admin?'admin':'client');
@@ -27,6 +27,7 @@ async function show(){
   document.dispatchEvent(new Event('matdaan-auth'));el('private').hidden=false;el('gate').hidden=true;el('gate').reset();el('results').replaceChildren();
   const rows=admin?Object.entries(data).map(([k,v])=>k+' · '+v):data.items.map(p=>[p.part_no,p.polling_station_name,p.polling_station_address].filter(Boolean).join(' · '));
   if(config){
+    el('lookup-panel').hidden=!config.assisted_lookup;
     const box=el('branding');box.replaceChildren();
     for(const value of [config.campaign_title||config.client_name,config.slogan,config.helpline]){
       if(value){const p=document.createElement('p');p.textContent=value;box.append(p);}
@@ -53,4 +54,37 @@ language.onchange=()=>{document.documentElement.lang=language.value;
   for(const n of document.querySelectorAll('[data-en]'))n.textContent=n.dataset[language.value];el('status').textContent='';};
 window.addEventListener('pagehide',reset);
 window.addEventListener('pageshow',e=>{if(e.persisted)show().catch(reset);});
+if(!admin){
+  let lines=[];
+  const clear=()=>{lines=[];el('slip').replaceChildren();el('slip-actions').hidden=true;el('lookup').reset();};
+  document.addEventListener('matdaan-clear',clear);
+  el('lookup').onsubmit=async e=>{
+    e.preventDefault();const current=version;
+    const code=new FormData(e.target).get('code');clear();
+    try{
+      const v=await api('/voter-lookup',{code});if(current!==version)return;
+      lines=[tr('Voter information slip','मतदाता सूचना पर्ची'),tr('Unofficial · For information only','अनौपचारिक · केवल जानकारी के लिए'),v.name_hi||v.name_en,tr('Serial','क्रमांक')+' · '+v.sr_no,tr('Part','भाग')+' · '+v.part_no,v.polling_station_name,v.polling_station_address,v.helpline].filter(Boolean);
+      for(const line of lines){const p=document.createElement('p');p.textContent=line;el('slip').append(p);}
+      el('slip-actions').hidden=false;
+    }catch{message('Code unavailable or expired.','कोड अनुपलब्ध या समाप्त है।');}
+  };
+  async function png(){
+    await document.fonts.ready;
+    if(!lines.length)throw Error();
+    const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');canvas.width=1600;
+    ctx.font='40px sans-serif';const wrapped=[];
+    for(const field of lines){
+      let row='';for(const word of String(field).split(/\s+/)){
+        if(row && ctx.measureText(row+' '+word).width>1460){wrapped.push(row);row=word;}else row=row?row+' '+word:word;
+      }wrapped.push(row);
+    }
+    canvas.height=120+wrapped.length*85;ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#17283e';ctx.font='40px sans-serif';
+    wrapped.forEach((line,i)=>ctx.fillText(line,65,95+i*85,1470));
+    return new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error()),'image/png'));
+  }
+  const download=blob=>{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='matdaan-slip.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);};
+  el('print').onclick=()=>window.print();
+  el('save').onclick=async()=>download(await png());
+  el('share').onclick=async()=>{try{const blob=await png(),file=new File([blob],'matdaan-slip.png',{type:'image/png'});if(navigator.canShare?.({files:[file]}))await navigator.share({files:[file]});else download(blob);}catch(e){if(e.name!=='AbortError')message('Sharing unavailable.','साझा करना उपलब्ध नहीं है।');}};
+}
 if(supplied&&!admin)login({key:supplied});else show().catch(reset);

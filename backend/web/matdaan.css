@@ -3,3 +3,5 @@
 
 [hidden]{display:none} select{font:inherit;padding:.4rem} h1{margin-bottom:.5rem}
 details{border-top:1px solid #dce3ed;padding:.75rem 0}summary{cursor:pointer;font-weight:600}button{margin:.4rem .35rem .4rem 0}section label{margin-top:.5rem}#controls>label select{display:block;width:100%}
+
+@media print{body *{visibility:hidden}#slip,#slip *{visibility:visible}#slip{position:absolute;left:1cm;right:1cm;top:1cm;color:black;background:white}}

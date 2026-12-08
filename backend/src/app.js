@@ -1,4 +1,5 @@
 import express from 'express';
+import {redeemSlip} from './slips.js';
 import {fileURLToPath} from 'node:url';
 import {clientImage} from './media.js';
 import {management} from './management.js';
@@ -106,10 +107,11 @@ export function buildApp({adminOrigin,clientOrigin}){
         };
         await poll();
       });
+      router.post('/voter-lookup',rateLimit({limit:12,windowMs:60000,keyGenerator:req=>String(req.account._id)}),redeemSlip);
       router.get('/media/:kind',clientImage);
       router.get('/config',(req,res)=>{
         const {client_name,helpline,logo_url,campaign_title,slogan,adv_banner_enabled,adv_banner_url,adv_banner_caption}=req.account;
-        res.json({client_name,helpline,logo_url,campaign_title,slogan,adv_banner_enabled,adv_banner_url,adv_banner_caption});
+        res.json({assisted_lookup:process.env.ASSISTED_LOOKUP_ENABLED==='true',client_name,helpline,logo_url,campaign_title,slogan,adv_banner_enabled,adv_banner_url,adv_banner_caption});
       });
       router.get('/parts',async(req,res)=>{
         const {after}=z.strictObject({after:z.string().regex(/^[a-f0-9]{24}$/).optional()}).parse(req.query);

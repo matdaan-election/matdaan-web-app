@@ -59,7 +59,7 @@ for(const [i,title] of titles.entries())form(title+' +',fields[i],'Save / सह
   await request(paths[i],data);await load(i);
 });
 function credential(data){
-  const link=new URL('/',location.origin);link.searchParams.set('key',data.key);
+  const link=new URL('/',location.origin);link.hash=new URLSearchParams({key:data.key}).toString();
   const input=document.querySelector('#issued');input.value=link.href;
 }
 form('Subscription / सदस्यता',[['client_name','Client name / ग्राहक'],['expires','Expiry / समाप्ति','date'],['access','Scope / अनुमति','select',[['assigned','Selected part / चयनित भाग'],['all','All constituency parts / सभी भाग']]]],'Issue key / कुंजी जारी करें',async data=>{
@@ -93,4 +93,9 @@ form('Brand image / चित्र',[['client_id','Client ID / ग्राह�
   const reader=new FileReader();
   const encoded=await new Promise((resolve,reject)=>{reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(data.file);});
   await request('media',{client_id:data.client_id,kind:data.kind,image:encoded});
+});
+form('Assisted voter verification / मतदाता सत्यापन',[['client_id','Client ID / ग्राहक आईडी'],['epic_no','Exact EPIC / ईपिक'],['verify','Identity check / पहचान जाँच','select',[['','Select / चुनें'],['confirmed','I verified identity and authority in person / मैंने पहचान और अधिकार सत्यापित किया']]]],'Issue single-use slip code / एक बार का कोड बनाएँ',async data=>{
+  if(data.verify!=='confirmed')throw Error();
+  const result=await request('voters/slip-grants',{client_id:data.client_id,part_id:refs[3].value,epic_no:data.epic_no,verified_in_person:true});
+  status.textContent='Single-use code (10 minutes) / एक बार का कोड · '+result.code;
 });

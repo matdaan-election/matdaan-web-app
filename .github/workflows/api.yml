@@ -1,0 +1,32 @@
+name: Matdaan API checks
+on:
+  push:
+    branches: [matdaan-codex]
+    paths: ['backend/**', '.github/workflows/api.yml']
+  pull_request:
+    paths: ['backend/**', '.github/workflows/api.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      MONGOMS_VERSION: 7.0.24
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: python -m pip install -r requirements.txt
+      - run: npm run check && npm test
+      - run: python test/roll_test.py
+      - run: node integration/database.mjs
+      - run: npm audit --omit=dev
