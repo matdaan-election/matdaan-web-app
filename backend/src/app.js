@@ -1,0 +1,155 @@
+import express from 'express';
+import {redeemSlip} from './slips.js';
+import {fileURLToPath} from 'node:url';
+import {clientImage} from './media.js';
+import {management} from './management.js';
+import mongoose from 'mongoose';
+import helmet from 'helmet';
+import {rateLimit} from 'express-rate-limit';
+import bcrypt from 'bcryptjs';
+import {z} from 'zod';
+import {Admin,Client,AdminSession,ClientSession,Audit,ImportJob,Part,State,City,Assembly} from './models.js';
+import {active,digest,token,partFilter} from './security.js';
+const roles={
+  admin:{owner:Admin,sessions:AdminSession},client:{owner:Client,sessions:ClientSession}
+};
+const cookieName=kind=>'__Host-matdaan-'+kind;
+const cookieOptions={httpOnly:true,secure:true,sameSite:'strict',path:'/'};
+function readCookie(req,kind){
+  const prefix=cookieName(kind)+'=';
+  const value=req.headers.cookie?.split(/;\s*/).find(c=>c.startsWith(prefix))?.slice(prefix.length);
+  return /^[\w-]{43}$/.test(value??'')?value:null;
+}
+async function identity(req,kind){
+  const raw=readCookie(req,kind);
+  if(!raw)return null;
+  const {owner,sessions}=roles[kind];
+  const session=await sessions.findOne({token_hash:digest(raw),expires_at:{$gt:new Date()}}).lean();
+  if(!session)return null;
+  const account=await owner.findById(session.owner_id).select('-password_hash -subscription_key_hash').lean();
+  return active(account,session)?account:null;
+}
+const loginAdmin=z.strictObject({email:z.email().max(254),password:z.string().min(1).max(72)});
+const loginClient=z.strictObject({key:z.string().regex(/^[\w-]{43}$/)});
+const denial=res=>res.status(401).json({error:'access_denied'});
+export function buildApp({adminOrigin,clientOrigin}){
+  const app=express();
+  const origins={admin:adminOrigin,client:clientOrigin};
+  app.disable('x-powered-by');
+  app.use(helmet({referrerPolicy:{policy:'no-referrer'}}));
+  app.use((req,res,next)=>{res.set('Cache-Control','no-store');next();});
+  for(const [route,file] of [['/','client/index.html'],['/admin','admin/index.html'],['/admin/manage.js','admin/manage.js'],['/assets/access.js','access.js'],['/assets/matdaan.css','matdaan.css']]){
+    app.get(route,(_req,res)=>res.sendFile(fileURLToPath(new URL('../web/'+file,import.meta.url))));
+  }
+  app.get('/health/live',(_req,res)=>res.json({live:true}));
+  app.get('/health/ready',async(_req,res)=>{
+    if(mongoose.connection.readyState!==1)return res.status(503).json({ready:false});
+    await mongoose.connection.db.command({ping:1},{timeoutMS:2000});
+    res.json({ready:true});
+  });
+  const fallbackHash=bcrypt.hashSync(token(),12);
+  for(const [kind,{owner,sessions}] of Object.entries(roles)){
+    const router=express.Router();
+    app.use('/api/v1/'+kind,router);
+    router.use((req,res,next)=>{
+      const origin=req.get('origin');
+      if(origin && origin!==origins[kind])return res.sendStatus(403);
+      if(origin)res.vary('Origin').set({'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Credentials':'true'});
+      if(req.method==='OPTIONS')return res.set({'Access-Control-Allow-Methods':'GET,POST','Access-Control-Allow-Headers':'Content-Type'}).sendStatus(204);
+      if(req.method!=='GET' && (origin!==origins[kind] || !(req.is('application/json') || (kind==='admin' && req.path==='/imports' && req.is('multipart/form-data')))))return res.sendStatus(403);
+      next();
+    });
+    router.use((req,res,next)=>{
+      if(kind==='admin' && req.path==='/media')return next();
+      express.json({limit:'16kb'})(req,res,next);
+    });
+    router.post('/auth/login',rateLimit({windowMs:900000,limit:20,standardHeaders:'draft-8',legacyHeaders:false}),async(req,res)=>{
+      let account;
+      if(kind==='admin'){
+        const {email,password}=loginAdmin.parse(req.body);
+        account=await owner.findOne({email:email.trim().toLowerCase()});
+        const ok=await bcrypt.compare(password,account?.password_hash??fallbackHash);
+        if(!ok || !account?.is_enabled){await Audit.create({action:'admin.login.denied'});return denial(res);}
+      }else{
+        const {key}=loginClient.parse(req.body);
+        account=await owner.findOne({subscription_key_hash:digest(key),is_enabled:true,expires_at:{$gt:new Date()}});
+        if(!account)return denial(res);
+      }
+      const raw=token();
+      const expiry=new Date(Math.min(Date.now()+8*3600000,account.expires_at?.getTime()??Infinity));
+      if(kind==='admin')await Audit.create({actor_id:account._id,action:'admin.login'});
+      await sessions.create({owner_id:account._id,token_hash:digest(raw),version:account.session_version,expires_at:expiry});
+      res.cookie(cookieName(kind),raw,{...cookieOptions,expires:expiry}).json({authenticated:true});
+    });
+    router.use(async(req,res,next)=>{
+      req.account=await identity(req,kind);
+      if(!req.account)return denial(res);
+      next();
+    });
+    router.get('/session',(_req,res)=>res.json({authenticated:true}));
+    router.post('/auth/logout',async(req,res)=>{
+      await sessions.deleteOne({token_hash:digest(readCookie(req,kind))});
+      res.clearCookie(cookieName(kind),cookieOptions).sendStatus(204);
+    });
+    if(kind==='client'){
+      router.get('/session/events',async(req,res)=>{
+        res.type('text/event-stream').set('X-Accel-Buffering','no').flushHeaders();
+        let stopped=false,timer;
+        res.on('close',()=>{stopped=true;clearTimeout(timer);});
+        const poll=async()=>{
+          try{
+            const account=await identity(req,kind);
+            if(stopped)return;
+            if(!account){res.end('event: revoked\ndata: {}\n\n');return;}
+            res.write(': active\n\n');
+            timer=setTimeout(poll,3000);
+          }catch{res.end();}
+        };
+        await poll();
+      });
+      router.post('/voter-lookup',rateLimit({limit:12,windowMs:60000,keyGenerator:req=>String(req.account._id)}),redeemSlip);
+      router.get('/media/:kind',clientImage);
+      router.get('/config',(req,res)=>{
+        const {client_name,helpline,logo_url,campaign_title,slogan,adv_banner_enabled,adv_banner_url,adv_banner_caption}=req.account;
+        res.json({assisted_lookup:process.env.ASSISTED_LOOKUP_ENABLED==='true',client_name,helpline,logo_url,campaign_title,slogan,adv_banner_enabled,adv_banner_url,adv_banner_caption});
+      });
+      router.get('/parts',async(req,res)=>{
+        const {after}=z.strictObject({after:z.string().regex(/^[a-f0-9]{24}$/).optional()}).parse(req.query);
+        const filter=partFilter(req.account);
+        if(after)filter._id={...filter._id,$gt:new mongoose.Types.ObjectId(after)};
+        const rows=await Part.find(filter).select('part_no polling_station_name polling_station_address').sort({_id:1}).limit(51).maxTimeMS(3000).lean();
+        res.json({items:rows.slice(0,50),next:rows.length>50?rows[49]._id:null});
+      });
+    }else{
+      router.use(management());
+      router.get('/analytics',async(req,res)=>{
+        const objectId=z.string().regex(/^[a-f0-9]{24}$/).transform(v=>new mongoose.Types.ObjectId(v));
+        const input=z.strictObject({state_id:objectId.optional(),city_id:objectId.optional(),vidhan_sabha_id:objectId.optional()}).parse(req.query);
+        const {state_id,city_id,vidhan_sabha_id}=input;
+        const stateFilter=state_id?{_id:state_id}:{};
+        const cityFilter={...(state_id?{state_id}:{}),...(city_id?{_id:city_id}:{})};
+        const assemblyFilter={...(state_id?{state_id}:{}),...(city_id?{city_id}:{}),...(vidhan_sabha_id?{_id:vidhan_sabha_id}:{})};
+        const now=new Date();
+        const counters={
+          states:State.countDocuments(stateFilter),cities:City.countDocuments(cityFilter),constituencies:Assembly.countDocuments(assemblyFilter),
+          parts:Part.countDocuments(input),clients:Client.countDocuments(input),
+          active:Client.countDocuments({...input,is_enabled:true,expires_at:{$gt:now}}),
+          disabled:Client.countDocuments({...input,is_enabled:false}),expired:Client.countDocuments({...input,expires_at:{$lte:now}}),
+          pending_imports:ImportJob.countDocuments({...input,status:{$in:['preview','staging']}}),
+          failed_imports:ImportJob.countDocuments({...input,status:'failed'})
+        };
+        const counts=await Promise.all(Object.entries(counters).map(async([name,query])=>[name,await query.maxTimeMS(3000)]));
+        const totals=await Part.aggregate([{$match:input},{$group:{_id:null,total:{$sum:'$total_voters'}}}]).option({maxTimeMS:3000});
+        res.json({...Object.fromEntries(counts),imported_records:totals[0]?.total??0});
+      });
+    }
+  }
+  app.use((_req,res)=>res.status(404).json({error:'not_found'}));
+  app.use((err,_req,res,_next)=>{
+    const invalid=err instanceof z.ZodError || err.type==='entity.parse.failed';
+    if(err.code===11000)return res.status(409).json({error:'duplicate'});
+    if(err.status===422)return res.status(422).json({error:'invalid_reference_or_value'});
+    res.status(invalid?400:err.type==='entity.too.large'?413:503).json({error:invalid?'invalid_request':'request_unavailable'});
+  });
+  return app;
+}
