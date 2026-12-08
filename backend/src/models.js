@@ -1,0 +1,28 @@
+import mongoose from 'mongoose';
+const {Schema} = mongoose;
+const id = Schema.Types.ObjectId;
+const required = type => ({type, required:true});
+const ref = name => ({type:id, ref:name, required:true});
+function collection(name, fields, indexes = []) {
+  const schema = new Schema(fields, {collection:name, strict:'throw', timestamps:{createdAt:'created_at',updatedAt:'updated_at'}});
+  for (const [keys, options] of indexes) schema.index(keys, options);
+  return mongoose.model(name, schema);
+}
+const unique = {unique:true};
+const names = {name_hi:required(String), name_en:required(String), is_active:{type:Boolean,default:true}};
+export const State = collection('states',{...names,code:required(String)},[[{code:1},unique]]);
+const state = {state_id:ref('states')};
+export const City = collection('cities',{...names,...state},[[{state_id:1,name_en:1},unique],[{state_id:1,name_hi:1},unique]]);
+const city = {...state,city_id:ref('cities')};
+export const Assembly = collection('vidhan_sabhas',{...names,...city,ac_number:required(Number),revision_year:required(Number),lok_sabha:String},[[{state_id:1,ac_number:1,revision_year:1},unique]]);
+const scope = {...city,vidhan_sabha_id:ref('vidhan_sabhas')};
+export const Part = collection('parts',{...scope,part_no:required(Number), polling_station_name:String,polling_station_address:String,total_voters:{type:Number,default:0},data_version:{type:Number,default:0},active_import_id:id,is_active:{type:Boolean,default:true}},[[{vidhan_sabha_id:1,part_no:1},unique]]);
+export const Voter = collection('voters',{...scope,part_id:ref('parts'),import_id:ref('import_jobs'),sr_no:required(Number),epic_no:String,name_hi:String,name_en:String,name_hi_normalized:String,name_en_normalized:String,relation_type:String,relation_name_hi:String,relation_name_en:String,relation_name_hi_normalized:String,relation_name_en_normalized:String,house_no:String,house_no_normalized:String,age:Number,age_group:String,gender:String,section:String,page_no:Number,photo_status:String},[[{part_id:1,import_id:1,sr_no:1},unique],[{part_id:1,import_id:1,epic_no:1},{unique:true,partialFilterExpression:{epic_no:{$type:'string'}}}]]);
+export const Client = collection('clients',{...scope,subscription_key_hash:required(String),subscription_key_prefix:required(String),is_enabled:{type:Boolean,default:false},expires_at:required(Date),part_access_mode:{type:String,enum:['assigned','all'],default:'assigned'},assigned_part_ids:[id],client_name:required(String),phone:String,notes:String,campaign_title:String,slogan:String,helpline:String,slip_footer:String,logo_url:String,adv_banner_enabled:Boolean,adv_banner_url:String,adv_banner_link:String,adv_banner_caption:String,session_version:{type:Number,default:1}},[[{subscription_key_hash:1},unique]]);
+export const Admin = collection('admins',{email:required(String),password_hash:required(String),role:{type:String,enum:['owner','operator'],required:true},is_enabled:{type:Boolean,default:true},session_version:{type:Number,default:1}},[[{email:1},unique]]);
+function sessions(name, owner) {
+  return collection(name,{owner_id:ref(owner),token_hash:required(String),expires_at:required(Date),version:required(Number)},[[{token_hash:1},unique],[{expires_at:1},{expireAfterSeconds:0}]]);
+}
+export const AdminSession=sessions('admin_sessions','admins');
+export const ClientSession=sessions('client_sessions','clients');
+export const Audit=collection('audit_logs',{actor_id:id,action:required(String),target_id:id},[[{created_at:-1},{}]]);

@@ -1,0 +1,89 @@
+import express from 'express';
+import mongoose from 'mongoose';
+import bcrypt from 'bcryptjs';
+import {z} from 'zod';
+import {State,City,Assembly,Part,Client,Admin,Audit} from './models.js';
+import {token,digest} from './security.js';
+const id=z.string().regex(/^[a-f0-9]{24}$/), label=z.string().trim().min(1).max(200);
+const common={name_en:label,name_hi:label};
+const hierarchy=[
+  ['states',State,null,null,{...common,code:label.max(16)}],
+  ['cities',City,State,'state_id',common],
+  ['vidhan-sabhas',Assembly,City,'city_id',{...common,ac_number:z.int().positive(),revision_year:z.int().min(1950).max(2200)}],
+  ['parts',Part,Assembly,'vidhan_sabha_id',{part_no:z.int().positive(),polling_station_name:label,polling_station_address:label}]
+];
+function reject(){throw Object.assign(new Error(),{status:422});}
+function ancestry(parent,parentKey){
+  const out={};
+  for(const k of ['state_id','city_id','vidhan_sabha_id'])if(parent?.[k])out[k]=parent[k];
+  if(parentKey)out[parentKey]=parent._id;
+  return out;
+}
+async function mutate(req,res,action,work){
+  const result=await mongoose.connection.transaction(async session=>{
+    const {target,body}=await work(session);
+    await Audit.create([{actor_id:req.account._id,action,target_id:target}],{session});
+    return body;
+  });
+  res.json(result);
+}
+export function management(){
+  const router=express.Router();
+  router.post('/auth/password',async(req,res)=>{
+    const input=z.strictObject({current:z.string().max(72),password:z.string().min(16).max(72)}).parse(req.body);
+    if(Buffer.byteLength(input.password)>72)reject();
+    const owner=await Admin.findById(req.account._id);
+    if(!await bcrypt.compare(input.current,owner.password_hash))return res.sendStatus(403);
+    const password_hash=await bcrypt.hash(input.password,12);
+    await mutate(req,res,'admin.password.changed',async session=>{
+      const result=await Admin.updateOne({_id:owner._id,session_version:owner.session_version},{$set:{password_hash},$inc:{session_version:1}},{session});
+      if(result.modifiedCount!==1)reject();
+      return {target:owner._id,body:{updated:true}};
+    });
+  });
+  router.use((req,res,next)=>req.account.role==='owner'?next():res.sendStatus(403));
+  for(const [path,Model,Parent,parentKey,fields] of hierarchy){
+    router.get('/'+path,async(req,res)=>{
+      const input=z.strictObject({...(Parent?{parent:id}:{}),after:id.optional()}).parse(req.query);
+      const where=Parent?{[parentKey]:input.parent}:{};
+      if(input.after)where._id={$gt:input.after};
+      const rows=await Model.find(where).sort({_id:1}).limit(101).lean();
+      res.json({items:rows.slice(0,100),next:rows.length>100?rows[99]._id:null});
+    });
+    router.post('/'+path,async(req,res)=>{
+      const {parent,...data}=z.strictObject({...fields,...(Parent?{parent:id}:{})}).parse(req.body);
+      await mutate(req,res,path+'.create',async session=>{
+        const location=Parent?await Parent.findOne({_id:parent,is_active:true}).session(session):null;
+        if(Parent&&!location)reject();
+        const [doc]=await Model.create([{...data,...ancestry(location,parentKey)}],{session});
+        return {target:doc._id,body:{id:doc._id}};
+      });
+    });
+  }
+  router.post('/clients',async(req,res)=>{
+    const {parent,...data}=z.strictObject({parent:id,client_name:label,expires_at:z.iso.datetime(),part_access_mode:z.enum(['assigned','all']),assigned_part_ids:z.array(id).max(500),helpline:z.string().max(40).optional()}).parse(req.body);
+    if(new Date(data.expires_at)<=new Date() || (data.part_access_mode==='all'&&data.assigned_part_ids.length))reject();
+    const key=token();
+    await mutate(req,res,'client.create',async session=>{
+      const assembly=await Assembly.findOne({_id:parent,is_active:true}).session(session);
+      if(!assembly)reject();
+      const scope=ancestry(assembly,'vidhan_sabha_id');
+      const count=await Part.countDocuments({...scope,is_active:true,_id:{$in:data.assigned_part_ids}}).session(session);
+      if(count!==data.assigned_part_ids.length)reject();
+      const [doc]=await Client.create([{...scope,...data,is_enabled:true,subscription_key_prefix:key.slice(0,8),subscription_key_hash:digest(key)}],{session});
+      return {target:doc._id,body:{id:doc._id,key}};
+    });
+  });
+  router.post('/clients/:id/access',async(req,res)=>{
+    const clientId=id.parse(req.params.id);
+    const {action}=z.strictObject({action:z.enum(['rotate','disable','enable'])}).parse(req.body);
+    const key=action==='rotate'?token():null;
+    await mutate(req,res,'client.'+action,async session=>{
+      const update=key?{subscription_key_hash:digest(key),subscription_key_prefix:key.slice(0,8)}:{is_enabled:action==='enable'};
+      const result=await Client.updateOne({_id:clientId},{$set:update,$inc:{session_version:1}},{session});
+      if(!result.matchedCount)reject();
+      return {target:clientId,body:key?{key}:{updated:true}};
+    });
+  });
+  return router;
+}
