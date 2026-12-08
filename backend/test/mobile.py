@@ -13,8 +13,10 @@ try:
             errors=[]
             page.on("pageerror",lambda e:errors.append(str(e)))
             for path in ("/","/admin"):
-                page.goto(f"http://127.0.0.1:{port}"+path)
-                page.wait_for_load_state("networkidle")
+                endpoint = "/api/v1/admin/analytics" if path == "/admin" else "/api/v1/client/parts"
+                with page.expect_response(lambda r: r.url.endswith(endpoint)) as protected:
+                    page.goto(f"http://127.0.0.1:{port}"+path,wait_until="domcontentloaded")
+                assert protected.value.status == 401
                 assert page.locator("#gate").is_visible()
                 assert not page.locator("#private").is_visible()
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
