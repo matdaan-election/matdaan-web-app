@@ -6,11 +6,15 @@ const base='/api/v1/'+(admin?'admin':'client');
 const el=id=>document.getElementById(id);
 const language=el('language');
 const tr=(en,hi)=>language.value==='hi'?hi:en;
-let version=0,timer,events;
+let version=0,timer,events,nextStation=null;
+const metricLabels={imported_records:'Imported records / आयातित रिकॉर्ड',states:'States / राज्य',cities:'Districts / जिले',constituencies:'Constituencies / विधानसभा',parts:'Polling parts / भाग',clients:'Clients / ग्राहक',active:'Active keys / सक्रिय',disabled:'Disabled keys / निष्क्रिय',expired:'Expired keys / समाप्त',pending_imports:'Pending imports / लंबित',failed_imports:'Failed imports / असफल'};
+function renderMetrics(data){const list=el('results');list.replaceChildren();for(const k of Object.keys(metricLabels)){if(!(k in data))continue;const li=document.createElement('li'),label=document.createElement('span'),value=document.createElement('strong');label.className='metric-label';value.className='metric-value';label.textContent=metricLabels[k];value.textContent=String(data[k]);li.append(label,value);list.append(li);}}
+function renderStations(data){nextStation=data.next;el('more-stations').hidden=!nextStation;for(const p of data.items){const li=document.createElement('li');li.textContent=[p.part_no,p.polling_station_name,p.polling_station_address].filter(Boolean).join(' · ');el('results').append(li);}filterStations();}
+function filterStations(){if(admin)return;const q=el('station-search').value.trim().toLowerCase();let shown=0;for(const li of el('results').children){li.hidden=!li.textContent.toLowerCase().includes(q);if(!li.hidden)shown++;}el('station-empty').hidden=shown>0;}
 function reset(){
   document.dispatchEvent(new Event('matdaan-clear'));version++;clearTimeout(timer);events?.close();events=null;
   el('branding')?.replaceChildren();el('results').replaceChildren();el('private').hidden=true;el('gate').hidden=false;
-  el('gate').reset();
+  el('gate').reset();nextStation=null;if(!admin){el('station-search').value='';el('more-stations').hidden=true;}
 }
 function message(en,hi){el('status').textContent=tr(en,hi);}
 async function api(path,body){
@@ -25,7 +29,7 @@ async function show(){
   const config=admin?null:await api('/config');
   if(version!==current)return;
   document.dispatchEvent(new Event('matdaan-auth'));el('private').hidden=false;el('gate').hidden=true;el('gate').reset();el('results').replaceChildren();
-  const rows=admin?Object.entries(data).map(([k,v])=>k+' · '+v):data.items.map(p=>[p.part_no,p.polling_station_name,p.polling_station_address].filter(Boolean).join(' · '));
+  if(admin)renderMetrics(data);else renderStations(data);
   if(config){
     el('lookup-panel').hidden=!config.assisted_lookup;
     const box=el('branding');box.replaceChildren();
@@ -33,11 +37,10 @@ async function show(){
       if(value){const p=document.createElement('p');p.textContent=value;box.append(p);}
     }
     for(const path of [config.logo_url,config.adv_banner_enabled&&config.adv_banner_url]){
-      if(path){const img=document.createElement('img');img.src=path;img.alt=path.endsWith('logo')?'Logo':config.adv_banner_caption||'Banner';img.style.maxWidth='100%';box.append(img);}
+      if(path){const img=document.createElement('img');img.src=path;img.alt=path.endsWith('logo')?'Logo':config.adv_banner_caption||'Banner';box.append(img);}
     }
   }
-  for(const value of rows){const li=document.createElement('li');li.textContent=value;el('results').append(li);}
-  if(!rows.length)message('No polling stations assigned.','कोई मतदान केंद्र आवंटित नहीं है।');else el('status').textContent='';
+  el('status').textContent='';
   if(!admin && !events){
     events=new EventSource(base+'/session/events');
     events.addEventListener('revoked',()=>{reset();message('Access ended.','प्रवेश समाप्त हो गया।');});
@@ -55,6 +58,8 @@ language.onchange=()=>{document.documentElement.lang=language.value;
 window.addEventListener('pagehide',reset);
 window.addEventListener('pageshow',e=>{if(e.persisted)show().catch(reset);});
 if(!admin){
+  el('station-search').oninput=filterStations;
+  el('more-stations').onclick=async()=>{if(!nextStation)return;const current=version;const btn=el('more-stations');btn.disabled=true;try{const data=await api('/parts?after='+encodeURIComponent(nextStation));if(current===version)renderStations(data);}catch{message('Could not load additional stations.','अधिक केंद्र उपलब्ध नहीं हैं।');}finally{btn.disabled=false;}};
   let lines=[];
   const clear=()=>{lines=[];el('slip').replaceChildren();el('slip-actions').hidden=true;el('lookup').reset();};
   document.addEventListener('matdaan-clear',clear);

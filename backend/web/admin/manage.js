@@ -1,4 +1,8 @@
 const panel=document.querySelector('#controls');
+const groups={dashboard:document.querySelector('#dashboard-controls'),keys:document.querySelector('#key-controls'),upload:document.querySelector('#upload-controls'),settings:document.querySelector('#settings-controls')};
+function tab(name){for(const e of document.querySelectorAll('[data-panel]'))e.hidden=e.dataset.panel!==name;for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-selected',String(b.dataset.tab===name));}
+for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>tab(b.dataset.tab);
+function group(title){return /Subscription|Manage subscription|Branding|Client branding|Brand image/i.test(title)?(/branding|brand image/i.test(title)?groups.settings:groups.keys):/Import|Assisted voter/i.test(title)?groups.upload:groups.settings;}
 const status=document.querySelector('#admin-status');
 const refs={};
 const paths=['states','cities','vidhan-sabhas','parts'];
@@ -20,7 +24,7 @@ function form(title,fields,button,submit){
     else input.type=type;
     label.append(input);form.append(label);
   }
-  form.append(node('button',button));panel.append(box);
+  form.append(node('button',button));group(title).append(box);box.open=/^Subscription|^Import|^Client branding/.test(title);if(title.startsWith('Import'))form.querySelector('[type=file]').accept='.xlsx,.xls,.csv';
   form.onsubmit=async e=>{
     e.preventDefault();status.textContent='…';const btn=form.querySelector('button');btn.disabled=true;
     try{await submit(Object.fromEntries(new FormData(form)),form);if(status.textContent==='…')status.textContent='Saved / सहेजा गया';}
@@ -44,7 +48,7 @@ async function load(i){
 }
 for(const [i,title] of titles.entries()){
   const label=node('label',title),select=node('select');refs[i]=select;
-  label.append(select);panel.append(label);
+  label.append(select);document.querySelector('#scope-fields').append(label);
   select.onchange=()=>load(i+1).catch(()=>{status.textContent='Could not load locations / स्थान लोड नहीं हुए';});
 }
 const fields=[
@@ -75,16 +79,17 @@ form('Import electoral roll / सूची आयात',[['mode','Mode / प्
   const body=new FormData();body.set('assembly',refs[2].value);
   for(const k of ['mode','part_no','file'])body.set(k,data[k]);
   const job=await request('imports',body);preview=job.id;
-  status.textContent='Validated / सत्यापित · '+job.source_count+'   Total / कुल · '+job.staged;
+  document.querySelector('#preview-summary').textContent='Validated / सत्यापित · '+job.source_count+'   Total / कुल · '+job.staged;document.querySelector('#import-preview').hidden=false;status.textContent='Review counts before activation / पुष्टि से पहले कुल संख्या जाँचें';
   document.querySelector('#confirm').hidden=false;
 });
 document.querySelector('#confirm').onclick=async()=>{
-  try{await request('imports/'+preview+'/confirm',{});status.textContent='Activated / आयात सक्रिय';document.querySelector('#confirm').hidden=true;await load(3);}
+  try{await request('imports/'+preview+'/confirm',{});status.textContent='Activated / आयात सक्रिय';document.querySelector('#confirm').hidden=true;document.querySelector('#import-preview').hidden=true;await load(3);}
   catch{status.textContent='Activation failed / आयात सक्रिय नहीं हुआ';}
 };
+document.querySelector('#cancel-import').onclick=()=>{preview=null;document.querySelector('#import-preview').hidden=true;document.querySelector('#confirm').hidden=true;status.textContent='Preview closed; staged data was not activated / आयात सक्रिय नहीं हुआ';};
 document.querySelector('#copy').onclick=async()=>{const val=document.querySelector('#issued').value;if(val)await navigator.clipboard.writeText(val);};
-document.addEventListener('matdaan-auth',()=>load(0).catch(()=>{status.textContent='Could not load locations / स्थान लोड नहीं हुए';}));
-document.addEventListener('matdaan-clear',()=>{document.querySelector('#issued').value='';status.textContent='';preview=null;document.querySelector('#confirm').hidden=true;panel.querySelectorAll('form').forEach(f=>f.reset());Object.values(refs).forEach(s=>s.replaceChildren());});
+document.addEventListener('matdaan-auth',()=>{load(0).catch(()=>{status.textContent='Could not load locations / स्थान लोड नहीं हुए';});});
+document.addEventListener('matdaan-clear',()=>{document.querySelector('#issued').value='';status.textContent='';preview=null;document.querySelector('#import-preview').hidden=true;document.querySelector('#client-list').replaceChildren();tab('dashboard');document.querySelector('#confirm').hidden=true;panel.querySelectorAll('form').forEach(f=>f.reset());Object.values(refs).forEach(s=>s.replaceChildren());});
 form('Client branding / ग्राहक ब्रांडिंग',[['id','Client ID / ग्राहक आईडी'],['campaign_title','Information header / सूचना शीर्षक'],['helpline','Helpline / हेल्पलाइन'],['banner','Banner / बैनर','select',[['off','Off / बंद'],['on','On / चालू']]]],'Save / सहेजें',async data=>{
   await request('clients/'+encodeURIComponent(data.id)+'/config',{campaign_title:data.campaign_title,helpline:data.helpline,adv_banner_enabled:data.banner==='on'});
 });
@@ -109,30 +114,36 @@ form('Archive location / स्थान निष्क्रिय करे�
 form('Change password / पासवर्ड बदलें',[['current','Current password / वर्तमान पासवर्ड','password'],['password','New password / नया पासवर्ड','password']],'Change password / बदलें',async(data,form)=>{
   await request('auth/password',data);form.reset();location.reload();
 });
-const refresh=node('button','Filter dashboard / डैशबोर्ड फ़िल्टर');refresh.type='button';panel.append(refresh);
+const refresh=node('button','Filter dashboard / डैशबोर्ड फ़िल्टर');refresh.type='button';groups.dashboard.append(refresh);
 refresh.onclick=async()=>{
   try{
     const params=new URLSearchParams();
     ['state_id','city_id','vidhan_sabha_id'].forEach((k,i)=>{if(refs[i].value)params.set(k,refs[i].value);});
     const counts=await request('analytics?'+params);
     const list=document.getElementById('results');list.replaceChildren();
-    for(const [k,v] of Object.entries(counts))list.append(node('li',k.replaceAll('_',' ')+' · '+v));
+    renderMetrics(counts);
   }catch{status.textContent='Dashboard unavailable / डैशबोर्ड अनुपलब्ध';}
 };
-const clientsButton=node('button','List clients / ग्राहक सूची');clientsButton.type='button';panel.append(clientsButton);
+const clientsButton=node('button','List clients / ग्राहक सूची');clientsButton.type='button';groups.keys.append(clientsButton);
 clientsButton.onclick=async()=>{
   try{
-    const items=node('ul');status.replaceChildren(items);
+    const items=document.querySelector('#client-list');items.replaceChildren();
     let after=null;
     do{
       const page=await request('clients'+(after?'?after='+encodeURIComponent(after):''));
-      for(const c of page.items)items.append(node('li',c.client_name+' · '+c._id+' · '+c.expires_at.slice(0,10)));
+      for(const c of page.items){
+        const card=node('article');card.className='client-row';
+        card.append(node('strong',c.client_name),node('small',(c.is_enabled?'Enabled':'Disabled')+' · '+c.expires_at.slice(0,10)),node('small','ID: '+c._id));
+        const select=node('button','Manage / प्रबंधित करें');select.type='button';
+        select.onclick=()=>{for(const input of panel.querySelectorAll('input[name=id],input[name=client_id]'))input.value=c._id;status.textContent='Selected: '+c.client_name;};
+        card.append(select);items.append(card);
+      }
       after=page.next;
     }while(after);
-    if(!items.children.length)status.textContent='No clients / कोई ग्राहक नहीं';
+    if(!items.children.length)items.append(node('p','No clients / कोई ग्राहक नहीं'));
   }catch{status.textContent='Client list unavailable / ग्राहक सूची अनुपलब्ध';}
 };
-const activity=node('button','Recent activity / हाल की गतिविधि');activity.type='button';panel.append(activity);
+const activity=node('button','Recent activity / हाल की गतिविधि');activity.type='button';groups.dashboard.append(activity);
 activity.onclick=async()=>{
   try{
     const result=await request('audit');const list=node('ul');status.replaceChildren(list);
@@ -140,3 +151,5 @@ activity.onclick=async()=>{
     if(!result.items.length)status.textContent='No activity / कोई गतिविधि नहीं';
   }catch{status.textContent='Activity unavailable / गतिविधि अनुपलब्ध';}
 };
+
+for(const b of document.querySelectorAll('[data-tab]'))b.addEventListener('click',()=>{if(b.dataset.tab==='keys')clientsButton.click();});
