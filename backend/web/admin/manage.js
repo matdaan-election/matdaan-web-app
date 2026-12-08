@@ -1,0 +1,96 @@
+const panel=document.querySelector('#controls');
+const status=document.querySelector('#admin-status');
+const refs={};
+const paths=['states','cities','vidhan-sabhas','parts'];
+const titles=['State / राज्य','District / जिला','Constituency / विधानसभा','Part / भाग'];
+async function request(path,body,method){
+  const multipart=body instanceof FormData;
+  const response=await fetch('/api/v1/admin/'+path,{method:method??(body?'POST':'GET'),cache:'no-store',headers:body&&!multipart?{'Content-Type':'application/json'}:{},body:multipart?body:body?JSON.stringify(body):undefined});
+  if(!response.ok)throw Error(String(response.status));
+  return response.json();
+}
+function node(tag,text){const el=document.createElement(tag);if(text)el.textContent=text;return el;}
+function form(title,fields,button,submit){
+  const box=node('details');box.append(node('summary',title));
+  const form=node('form');box.append(form);
+  for(const [key,title,type='text',options] of fields){
+    const label=node('label',title);const input=node(options?'select':'input');
+    input.name=key;input.required=true;
+    if(options)for(const [v,t] of options)input.add(new Option(t,v));
+    else input.type=type;
+    label.append(input);form.append(label);
+  }
+  form.append(node('button',button));panel.append(box);
+  form.onsubmit=async e=>{
+    e.preventDefault();status.textContent='…';const btn=form.querySelector('button');btn.disabled=true;
+    try{await submit(Object.fromEntries(new FormData(form)),form);if(status.textContent==='…')status.textContent='Saved / सहेजा गया';}
+    catch{status.textContent='Request failed. Check selection and values. / चयन और विवरण जाँचें।';}
+    finally{btn.disabled=false;}
+  };
+}
+async function load(i){
+  if(i>=paths.length)return;
+  const parent=i?refs[i-1].value:null;
+  for(let j=i;j<paths.length;j++)refs[j].replaceChildren(new Option('Select / चुनें',''));
+  if(i&&!parent)return;
+  let after=null;
+  do{
+    const params=new URLSearchParams();if(parent)params.set('parent',parent);if(after)params.set('after',after);
+    const data=await request(paths[i]+'?'+params);
+    if(i && refs[i-1].value!==parent)return;
+    for(const row of data.items)refs[i].add(new Option(row.name_hi??row.name_en??String(row.part_no),row._id));
+    after=data.next;
+  }while(after);
+}
+for(const [i,title] of titles.entries()){
+  const label=node('label',title),select=node('select');refs[i]=select;
+  label.append(select);panel.append(label);
+  select.onchange=()=>load(i+1).catch(()=>{status.textContent='Could not load locations / स्थान लोड नहीं हुए';});
+}
+const fields=[
+  [['code','Code / कोड'],['name_en','English name'],['name_hi','हिन्दी नाम']],
+  [['name_en','English name'],['name_hi','हिन्दी नाम']],
+  [['name_en','English name'],['name_hi','हिन्दी नाम'],['ac_number','AC number / विधानसभा क्रमांक','number'],['revision_year','Revision year / वर्ष','number']],
+  [['part_no','Part / भाग','number'],['polling_station_name','Polling station / मतदान केंद्र'],['polling_station_address','Address / पता']]
+];
+for(const [i,title] of titles.entries())form(title+' +',fields[i],'Save / सहेजें',async data=>{
+  if(i)data.parent=refs[i-1].value;
+  for(const [k,,t] of fields[i])if(t==='number')data[k]=Number(data[k]);
+  await request(paths[i],data);await load(i);
+});
+function credential(data){
+  const link=new URL('/',location.origin);link.searchParams.set('key',data.key);
+  const input=document.querySelector('#issued');input.value=link.href;
+}
+form('Subscription / सदस्यता',[['client_name','Client name / ग्राहक'],['expires','Expiry / समाप्ति','date'],['access','Scope / अनुमति','select',[['assigned','Selected part / चयनित भाग'],['all','All constituency parts / सभी भाग']]]],'Issue key / कुंजी जारी करें',async data=>{
+  const result=await request('clients',{client_name:data.client_name,parent:refs[2].value,expires_at:new Date(data.expires+'T18:29:59.999Z').toISOString(),part_access_mode:data.access,assigned_part_ids:data.access==='all'?[]:[refs[3].value]});
+  credential(result);status.textContent='Client ID · '+result.id;
+});
+form('Manage subscription / सदस्यता प्रबंधन',[['id','Client ID / ग्राहक आईडी'],['action','Action / कार्य','select',[['disable','Disable / बंद करें'],['rotate','Rotate key / नई कुंजी'],['enable','Enable / चालू करें']]]],'Apply / लागू करें',async data=>{
+  const result=await request('clients/'+encodeURIComponent(data.id)+'/access',{action:data.action});
+  if(result.key)credential(result);
+});
+let preview;
+form('Import electoral roll / सूची आयात',[['mode','Mode / प्रकार','select',[['create','New part / नया भाग'],['replace','Replace / बदलें'],['append','Append / जोड़ें']]],['part_no','Part number / भाग संख्या','number'],['file','Workbook or CSV / फ़ाइल','file']],'Validate / जाँचें',async data=>{
+  const body=new FormData();body.set('assembly',refs[2].value);
+  for(const k of ['mode','part_no','file'])body.set(k,data[k]);
+  const job=await request('imports',body);preview=job.id;
+  status.textContent='Validated / सत्यापित · '+job.source_count+'   Total / कुल · '+job.staged;
+  document.querySelector('#confirm').hidden=false;
+});
+document.querySelector('#confirm').onclick=async()=>{
+  try{await request('imports/'+preview+'/confirm',{});status.textContent='Activated / आयात सक्रिय';document.querySelector('#confirm').hidden=true;await load(3);}
+  catch{status.textContent='Activation failed / आयात सक्रिय नहीं हुआ';}
+};
+document.querySelector('#copy').onclick=async()=>{const val=document.querySelector('#issued').value;if(val)await navigator.clipboard.writeText(val);};
+document.addEventListener('matdaan-auth',()=>load(0).catch(()=>{status.textContent='Could not load locations / स्थान लोड नहीं हुए';}));
+document.addEventListener('matdaan-clear',()=>{document.querySelector('#issued').value='';status.textContent='';preview=null;document.querySelector('#confirm').hidden=true;panel.querySelectorAll('form').forEach(f=>f.reset());Object.values(refs).forEach(s=>s.replaceChildren());});
+form('Client branding / ग्राहक ब्रांडिंग',[['id','Client ID / ग्राहक आईडी'],['campaign_title','Information header / सूचना शीर्षक'],['helpline','Helpline / हेल्पलाइन'],['banner','Banner / बैनर','select',[['off','Off / बंद'],['on','On / चालू']]]],'Save / सहेजें',async data=>{
+  await request('clients/'+encodeURIComponent(data.id)+'/config',{campaign_title:data.campaign_title,helpline:data.helpline,adv_banner_enabled:data.banner==='on'});
+});
+form('Brand image / चित्र',[['client_id','Client ID / ग्राहक आईडी'],['kind','Type / प्रकार','select',[['logo','Logo / लोगो'],['banner','Banner / बैनर']]],['file','Image / चित्र','file']],'Upload / अपलोड करें',async data=>{
+  if(data.file.size>1000000)throw Error();
+  const reader=new FileReader();
+  const encoded=await new Promise((resolve,reject)=>{reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(data.file);});
+  await request('media',{client_id:data.client_id,kind:data.kind,image:encoded});
+});

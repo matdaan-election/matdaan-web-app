@@ -29,3 +29,9 @@ The schema and compound, unique and TTL indexes are defined in src/models.js. Ea
 ## Deployment boundary
 
 The free Atlas cluster is empty of electoral records. Assess capacity, retention, backups and restore testing before importing a real roll. No verified Firebase backup or migration exists. Keep the former frontend available for rollback and leave production routing unchanged until the full migration is verified. Direct URL credentials require ingress query-string redaction before distribution. Never place session secrets or raw voter records in logs.
+
+## Roll import
+
+Install the Python dependencies with python3 -m pip install -r requirements.txt in the interpreter used by the service. The admin panel stages .csv, .xls and .xlsx data in a child process. XLS and XLSX sheets must be named मतदाता सूची, Voter List or Voters. Serial number and a source voter name are required. The worker recognizes Hindi and English headers, validates a part number when present, and preserves names without transliteration. Limits per upload are 12 MiB and 50,000 source rows. XLSX files also have a decompression budget.
+
+POST /api/v1/admin/imports takes multipart fields assembly, part_no, mode, file and optional polling station name/address. An owner can read the job summary at /imports/:id and explicitly activate it with POST /imports/:id/confirm. Writes are staged under a fresh import ID. Activation compares the base data version and commits the pointer and audit record together. Append stages a copy of the active version before inserting new source rows. Older active versions remain available for recovery. Duplicate keys reject the staged version. Review stale staging jobs after process interruption. There is no public export endpoint. Parser checks run with python3 test/roll_test.py.

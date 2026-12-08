@@ -8,8 +8,8 @@ const language=el('language');
 const tr=(en,hi)=>language.value==='hi'?hi:en;
 let version=0,timer,events;
 function reset(){
-  version++;clearTimeout(timer);events?.close();events=null;
-  el('results').replaceChildren();el('private').hidden=true;el('gate').hidden=false;
+  document.dispatchEvent(new Event('matdaan-clear'));version++;clearTimeout(timer);events?.close();events=null;
+  el('branding')?.replaceChildren();el('results').replaceChildren();el('private').hidden=true;el('gate').hidden=false;
   el('gate').reset();
 }
 function message(en,hi){el('status').textContent=tr(en,hi);}
@@ -22,9 +22,19 @@ async function api(path,body){
 async function show(){
   const current=++version;
   const data=await api(admin?'/analytics':'/parts');
+  const config=admin?null:await api('/config');
   if(version!==current)return;
-  el('private').hidden=false;el('gate').hidden=true;el('gate').reset();el('results').replaceChildren();
+  document.dispatchEvent(new Event('matdaan-auth'));el('private').hidden=false;el('gate').hidden=true;el('gate').reset();el('results').replaceChildren();
   const rows=admin?Object.entries(data).map(([k,v])=>k+' · '+v):data.items.map(p=>[p.part_no,p.polling_station_name,p.polling_station_address].filter(Boolean).join(' · '));
+  if(config){
+    const box=el('branding');box.replaceChildren();
+    for(const value of [config.campaign_title||config.client_name,config.slogan,config.helpline]){
+      if(value){const p=document.createElement('p');p.textContent=value;box.append(p);}
+    }
+    for(const path of [config.logo_url,config.adv_banner_enabled&&config.adv_banner_url]){
+      if(path){const img=document.createElement('img');img.src=path;img.alt=path.endsWith('logo')?'Logo':config.adv_banner_caption||'Banner';img.style.maxWidth='100%';box.append(img);}
+    }
+  }
   for(const value of rows){const li=document.createElement('li');li.textContent=value;el('results').append(li);}
   if(!rows.length)message('No polling stations assigned.','कोई मतदान केंद्र आवंटित नहीं है।');else el('status').textContent='';
   if(!admin && !events){

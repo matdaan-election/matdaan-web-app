@@ -1,4 +1,6 @@
 import express from 'express';
+import {saveImage} from './media.js';
+import {importRoutes} from './imports.js';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import {z} from 'zod';
@@ -42,6 +44,27 @@ export function management(){
     });
   });
   router.use((req,res,next)=>req.account.role==='owner'?next():res.sendStatus(403));
+  router.post('/media',express.json({limit:'1500kb'}),saveImage);
+  router.get('/clients',async(req,res)=>{
+    const {after}=z.strictObject({after:id.optional()}).parse(req.query);
+    const rows=await Client.find(after?{_id:{$gt:after}}:{}).select('client_name is_enabled expires_at subscription_key_prefix vidhan_sabha_id').sort({_id:1}).limit(101).lean();
+    res.json({items:rows.slice(0,100),next:rows.length>100?rows[99]._id:null});
+  });
+  router.get('/audit',async(req,res)=>{
+    const {before}=z.strictObject({before:id.optional()}).parse(req.query);
+    const rows=await Audit.find(before?{_id:{$lt:before}}:{}).sort({_id:-1}).limit(50).lean();
+    res.json({items:rows});
+  });
+  router.post('/clients/:id/config',async(req,res)=>{
+    const clientId=id.parse(req.params.id);
+    const data=z.strictObject({campaign_title:label.optional(),slogan:z.string().max(200).optional(),helpline:z.string().max(40).optional(),slip_footer:z.string().max(160).optional(),adv_banner_caption:z.string().max(200).optional(),adv_banner_enabled:z.boolean().optional(),phone:z.string().max(40).optional(),notes:z.string().max(1000).optional(),expires_at:z.iso.datetime().optional()}).parse(req.body);
+    await mutate(req,res,'client.config',async session=>{
+      const result=await Client.updateOne({_id:clientId},{$set:data,$inc:{session_version:1}},{session});
+      if(!result.matchedCount)reject();
+      return {target:clientId,body:{updated:true}};
+    });
+  });
+  router.use('/imports',importRoutes());
   for(const [path,Model,Parent,parentKey,fields] of hierarchy){
     router.get('/'+path,async(req,res)=>{
       const input=z.strictObject({...(Parent?{parent:id}:{}),after:id.optional()}).parse(req.query);

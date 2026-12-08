@@ -1,5 +1,6 @@
 import express from 'express';
 import {fileURLToPath} from 'node:url';
+import {clientImage} from './media.js';
 import {management} from './management.js';
 import mongoose from 'mongoose';
 import helmet from 'helmet';
@@ -36,7 +37,7 @@ export function buildApp({adminOrigin,clientOrigin}){
   app.disable('x-powered-by');
   app.use(helmet({referrerPolicy:{policy:'no-referrer'}}));
   app.use((req,res,next)=>{res.set('Cache-Control','no-store');next();});
-  for(const [route,file] of [['/','client/index.html'],['/admin','admin/index.html'],['/assets/access.js','access.js'],['/assets/matdaan.css','matdaan.css']]){
+  for(const [route,file] of [['/','client/index.html'],['/admin','admin/index.html'],['/admin/manage.js','admin/manage.js'],['/assets/access.js','access.js'],['/assets/matdaan.css','matdaan.css']]){
     app.get(route,(_req,res)=>res.sendFile(fileURLToPath(new URL('../web/'+file,import.meta.url))));
   }
   app.get('/health/live',(_req,res)=>res.json({live:true}));
@@ -54,10 +55,13 @@ export function buildApp({adminOrigin,clientOrigin}){
       if(origin && origin!==origins[kind])return res.sendStatus(403);
       if(origin)res.vary('Origin').set({'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Credentials':'true'});
       if(req.method==='OPTIONS')return res.set({'Access-Control-Allow-Methods':'GET,POST','Access-Control-Allow-Headers':'Content-Type'}).sendStatus(204);
-      if(req.method!=='GET' && (origin!==origins[kind] || !req.is('application/json')))return res.sendStatus(403);
+      if(req.method!=='GET' && (origin!==origins[kind] || !(req.is('application/json') || (kind==='admin' && req.path==='/imports' && req.is('multipart/form-data')))))return res.sendStatus(403);
       next();
     });
-    router.use(express.json({limit:'16kb'}));
+    router.use((req,res,next)=>{
+      if(kind==='admin' && req.path==='/media')return next();
+      express.json({limit:'16kb'})(req,res,next);
+    });
     router.post('/auth/login',rateLimit({windowMs:900000,limit:20,standardHeaders:'draft-8',legacyHeaders:false}),async(req,res)=>{
       let account;
       if(kind==='admin'){
@@ -102,8 +106,10 @@ export function buildApp({adminOrigin,clientOrigin}){
         };
         await poll();
       });
+      router.get('/media/:kind',clientImage);
       router.get('/config',(req,res)=>{
-        const {client_name,helpline}=req.account;res.json({client_name,helpline});
+        const {client_name,helpline,logo_url,campaign_title,slogan,adv_banner_enabled,adv_banner_url,adv_banner_caption}=req.account;
+        res.json({client_name,helpline,logo_url,campaign_title,slogan,adv_banner_enabled,adv_banner_url,adv_banner_caption});
       });
       router.get('/parts',async(req,res)=>{
         const {after}=z.strictObject({after:z.string().regex(/^[a-f0-9]{24}$/).optional()}).parse(req.query);
