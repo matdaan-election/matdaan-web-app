@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#17376a">
+<title>Matdaan | मतदाता सहायता</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#17283e;font:16px/1.6 system-ui,sans-serif}header{background:#17376a;color:white;padding:24px max(20px,calc((100% - 720px)/2))}h1{margin:0;font-size:1.8rem}main{max-width:720px;margin:auto;padding:20px}section{background:white;border:1px solid #dce3ed;padding:20px;border-radius:14px;margin-bottom:16px}h2{font-size:1.2rem;margin:0 0 12px}label{display:block;font-weight:600}input,button{font:inherit;border-radius:8px;padding:10px 12px}input{width:100%;border:1px solid #a9b7c9;margin:8px 0 12px}button{background:#17376a;color:white;border:0;cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #c46b00;outline-offset:2px}small{display:block;color:#52647a}.notice{background:#fff4d9;border-color:#f0d39a}dt{font-weight:600}dd{margin:0 0 8px}footer{color:#52647a;font-size:.9rem}
+</style>
+</head>
+<body>
+<header><h1>Matdaan · मतदाता सहायता</h1><div>Voter information / मतदाता जानकारी</div></header>
+<main>
+<section class="notice"><strong>Development demo / परीक्षण संस्करण</strong><p>Fictional sample records only. Not an official election service. No real voter records or credentials are included.</p><small id="connection" role="status"></small></section>
+<section><h2>Individual lookup / व्यक्तिगत खोज</h2><form id="lookup"><label for="query">Demo reference / नमूना संदर्भ</label><input id="query" required maxlength="40" placeholder="DEMO-001" autocomplete="off"><button type="submit">Search / खोजें</button></form><small>Try DEMO-001 or DEMO-002. Hindi or English sample references: नमूना एक, नमूना दो, Sample One, Sample Two.</small><p id="message" role="status"></p></section>
+<section id="result" hidden><h2>Sample information / नमूना जानकारी</h2><dl><dt>Name / नाम</dt><dd id="name"></dd><dt>Reference / संदर्भ</dt><dd id="ref"></dd><dt>Polling location / मतदान स्थल</dt><dd id="station"></dd></dl><button id="clear">Clear / हटाएँ</button></section>
+<footer>Offline app shell prototype. Subscription, admin authentication, private database, Excel import, and production deployment are not implemented in this starter.</footer>
+</main>
+<script>
+"use strict";
+const records=Object.freeze([{id:"DEMO-001",en:"Sample One",hi:"नमूना एक",station:"Fictional polling centre A"},{id:"DEMO-002",en:"Sample Two",hi:"नमूना दो",station:"Fictional polling centre B"}]);
+const el=id=>document.getElementById(id);
+const norm=value=>value.normalize("NFKC").trim().toLocaleLowerCase();
+function clear(){el("result").hidden=true;for(const key of ["name","ref","station"])el(key).textContent="";}
+el("lookup").addEventListener("submit",event=>{event.preventDefault();clear();const query=norm(el("query").value);const record=records.find(row=>[row.id,row.en,row.hi].some(value=>norm(value)===query));el("message").textContent=record?"Sample record found / नमूना मिला":"No sample match / कोई नमूना नहीं मिला";if(!record)return;el("name").textContent=record.en+" / "+record.hi;el("ref").textContent=record.id;el("station").textContent=record.station;el("result").hidden=false;});
+el("clear").addEventListener("click",()=>{clear();el("query").value="";el("message").textContent="";el("query").focus();});
+function connection(){el("connection").textContent=navigator.onLine?"Online / ऑनलाइन":"Offline / ऑफलाइन";}
+addEventListener("online",connection);addEventListener("offline",connection);connection();
+if("serviceWorker" in navigator)navigator.serviceWorker.register("./sw.js").catch(()=>{el("connection").textContent+=" — offline setup unavailable";});
+</script>
+</body>
+</html>
