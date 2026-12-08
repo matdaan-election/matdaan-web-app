@@ -47,3 +47,9 @@ Individual voter lookup defaults to disabled. If the data controller has authori
 Tenant logos and banners are decoded and re-encoded as bounded WebP images, stored in MongoDB media_assets, and served only after an active client session check. Media is excluded from slips. Review database capacity and backup coverage before real uploads.
 
 Run isolated database integration checks with node integration/database.mjs; the test suite starts its own temporary replica set. Configure a Python virtual environment on PATH before executing workbook checks. Production Python dependencies are installed during Render's npm postinstall.
+
+The owner can recover the initial account from a protected administrative process by setting the same two bootstrap variables and running node src/recover-admin.js. The stored owner email must match. Recovery changes the password, invalidates prior sessions and creates an audit entry.
+
+Before a real-data rollout, verify source-system authorization and take a protected source backup. Restore it to an isolated environment and compare per-part row counts and EPIC/serial uniqueness. Verify an import preview and reconcile active part counts before switching traffic. Preserve the source deployment and prior active_import_id values. To roll back a code release, redeploy the previous known-good commit. A data rollback requires a separately authorized transactional pointer update and a count check. Do not delete either data version during incident recovery.
+
+Run node src/validators.js with a temporary database-scoped migration credential that has collMod on matdaan, after schema review and before production records are accepted. The normal web credential only needs readWrite. The script applies database-level validators separately from Mongoose validation. Verify the database options with listCollections before enabling imports for live data.

@@ -99,3 +99,44 @@ form('Assisted voter verification / मतदाता सत्यापन',[[
   const result=await request('voters/slip-grants',{client_id:data.client_id,part_id:refs[3].value,epic_no:data.epic_no,verified_in_person:true});
   status.textContent='Single-use code (10 minutes) / एक बार का कोड · '+result.code;
 });
+form('Edit location / स्थान संपादन',[['level','Level / स्तर','select',paths.map((p,i)=>[p,titles[i]])],['first','English name or station name / अंग्रेजी नाम या केंद्र'],['second','Hindi name or station address / हिन्दी नाम या पता']],'Save changes / सहेजें',async data=>{
+  const i=paths.indexOf(data.level);
+  await request(paths[i]+'/'+refs[i].value+'/edit',i===3?{polling_station_name:data.first,polling_station_address:data.second}:{name_en:data.first,name_hi:data.second});await load(i);
+});
+form('Archive location / स्थान निष्क्रिय करें',[['level','Level / स्तर','select',paths.map((p,i)=>[p,titles[i]])]],'Archive selected location / चयन निष्क्रिय करें',async data=>{
+  const i=paths.indexOf(data.level);await request(paths[i]+'/'+refs[i].value+'/archive',{});await load(i);
+});
+form('Change password / पासवर्ड बदलें',[['current','Current password / वर्तमान पासवर्ड','password'],['password','New password / नया पासवर्ड','password']],'Change password / बदलें',async(data,form)=>{
+  await request('auth/password',data);form.reset();location.reload();
+});
+const refresh=node('button','Filter dashboard / डैशबोर्ड फ़िल्टर');refresh.type='button';panel.append(refresh);
+refresh.onclick=async()=>{
+  try{
+    const params=new URLSearchParams();
+    ['state_id','city_id','vidhan_sabha_id'].forEach((k,i)=>{if(refs[i].value)params.set(k,refs[i].value);});
+    const counts=await request('analytics?'+params);
+    const list=document.getElementById('results');list.replaceChildren();
+    for(const [k,v] of Object.entries(counts))list.append(node('li',k.replaceAll('_',' ')+' · '+v));
+  }catch{status.textContent='Dashboard unavailable / डैशबोर्ड अनुपलब्ध';}
+};
+const clientsButton=node('button','List clients / ग्राहक सूची');clientsButton.type='button';panel.append(clientsButton);
+clientsButton.onclick=async()=>{
+  try{
+    const items=node('ul');status.replaceChildren(items);
+    let after=null;
+    do{
+      const page=await request('clients'+(after?'?after='+encodeURIComponent(after):''));
+      for(const c of page.items)items.append(node('li',c.client_name+' · '+c._id+' · '+c.expires_at.slice(0,10)));
+      after=page.next;
+    }while(after);
+    if(!items.children.length)status.textContent='No clients / कोई ग्राहक नहीं';
+  }catch{status.textContent='Client list unavailable / ग्राहक सूची अनुपलब्ध';}
+};
+const activity=node('button','Recent activity / हाल की गतिविधि');activity.type='button';panel.append(activity);
+activity.onclick=async()=>{
+  try{
+    const result=await request('audit');const list=node('ul');status.replaceChildren(list);
+    for(const entry of result.items)list.append(node('li',entry.created_at+' · '+entry.action));
+    if(!result.items.length)status.textContent='No activity / कोई गतिविधि नहीं';
+  }catch{status.textContent='Activity unavailable / गतिविधि अनुपलब्ध';}
+};

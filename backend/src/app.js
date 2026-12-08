@@ -8,7 +8,7 @@ import helmet from 'helmet';
 import {rateLimit} from 'express-rate-limit';
 import bcrypt from 'bcryptjs';
 import {z} from 'zod';
-import {Admin,Client,AdminSession,ClientSession,Audit,Part,State,City,Assembly} from './models.js';
+import {Admin,Client,AdminSession,ClientSession,Audit,ImportJob,Part,State,City,Assembly} from './models.js';
 import {active,digest,token,partFilter} from './security.js';
 const roles={
   admin:{owner:Admin,sessions:AdminSession},client:{owner:Client,sessions:ClientSession}
@@ -122,10 +122,25 @@ export function buildApp({adminOrigin,clientOrigin}){
       });
     }else{
       router.use(management());
-      router.get('/analytics',async(_req,res)=>{
-        const models={states:State,cities:City,constituencies:Assembly,parts:Part,clients:Client};
-        const counts=await Promise.all(Object.entries(models).map(async([name,model])=>[name,await model.countDocuments().maxTimeMS(3000)]));
-        res.json(Object.fromEntries(counts));
+      router.get('/analytics',async(req,res)=>{
+        const objectId=z.string().regex(/^[a-f0-9]{24}$/).transform(v=>new mongoose.Types.ObjectId(v));
+        const input=z.strictObject({state_id:objectId.optional(),city_id:objectId.optional(),vidhan_sabha_id:objectId.optional()}).parse(req.query);
+        const {state_id,city_id,vidhan_sabha_id}=input;
+        const stateFilter=state_id?{_id:state_id}:{};
+        const cityFilter={...(state_id?{state_id}:{}),...(city_id?{_id:city_id}:{})};
+        const assemblyFilter={...(state_id?{state_id}:{}),...(city_id?{city_id}:{}),...(vidhan_sabha_id?{_id:vidhan_sabha_id}:{})};
+        const now=new Date();
+        const counters={
+          states:State.countDocuments(stateFilter),cities:City.countDocuments(cityFilter),constituencies:Assembly.countDocuments(assemblyFilter),
+          parts:Part.countDocuments(input),clients:Client.countDocuments(input),
+          active:Client.countDocuments({...input,is_enabled:true,expires_at:{$gt:now}}),
+          disabled:Client.countDocuments({...input,is_enabled:false}),expired:Client.countDocuments({...input,expires_at:{$lte:now}}),
+          pending_imports:ImportJob.countDocuments({...input,status:{$in:['preview','staging']}}),
+          failed_imports:ImportJob.countDocuments({...input,status:'failed'})
+        };
+        const counts=await Promise.all(Object.entries(counters).map(async([name,query])=>[name,await query.maxTimeMS(3000)]));
+        const totals=await Part.aggregate([{$match:input},{$group:{_id:null,total:{$sum:'$total_voters'}}}]).option({maxTimeMS:3000});
+        res.json({...Object.fromEntries(counts),imported_records:totals[0]?.total??0});
       });
     }
   }

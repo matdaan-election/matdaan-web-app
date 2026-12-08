@@ -5,3 +5,13 @@
 details{border-top:1px solid #dce3ed;padding:.75rem 0}summary{cursor:pointer;font-weight:600}button{margin:.4rem .35rem .4rem 0}section label{margin-top:.5rem}#controls>label select{display:block;width:100%}
 
 @media print{body *{visibility:hidden}#slip,#slip *{visibility:visible}#slip{position:absolute;left:1cm;right:1cm;top:1cm;color:black;background:white}}
+
+body{min-height:100vh;background:linear-gradient(135deg,#f1f5f9,#f7f9ff 55%,#fff8f2);color:#0f172a;font-family:'Noto Sans Devanagari',Inter,system-ui,sans-serif}
+header{max-width:1000px;margin:0 auto;padding:20px;display:flex;align-items:center;justify-content:space-between;background:transparent;color:#1e3a8a}
+header h1{font-size:1.2rem}header select{border:1px solid #d6deea;border-radius:10px;background:white}
+main:has(#private[hidden]){max-width:460px;margin:clamp(35px,12vh,150px) auto 0}
+main>section{position:relative;overflow:hidden;border-radius:16px;padding:clamp(20px,4vw,32px);box-shadow:0 14px 36px #1e3a8a18}
+main>section::before{content:'';position:absolute;inset:0 0 auto;height:5px;background:linear-gradient(90deg,#ea580c,#fff,#059669)}
+#gate button{width:100%;background:#1e3a8a;padding:14px;border-radius:12px;font-weight:700}
+input,select{max-width:100%}#gate input{border:2px solid #e2e8f0;border-radius:12px}
+button{background:#1e3a8a}button:hover{background:#172554}input:focus-visible{outline:3px solid #bfdbfe;border-color:#1e3a8a}

@@ -5,7 +5,7 @@ import {importRoutes} from './imports.js';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import {z} from 'zod';
-import {State,City,Assembly,Part,Client,Admin,Audit} from './models.js';
+import {State,City,Assembly,Part,Client,Admin,Audit,ImportJob} from './models.js';
 import {token,digest} from './security.js';
 const id=z.string().regex(/^[a-f0-9]{24}$/), label=z.string().trim().min(1).max(200);
 const common={name_en:label,name_hi:label};
@@ -75,10 +75,31 @@ export function management(){
       const rows=await Model.find(where).sort({_id:1}).limit(101).lean();
       res.json({items:rows.slice(0,100),next:rows.length>100?rows[99]._id:null});
     });
+    router.post('/'+path+'/:id/edit',async(req,res)=>{
+      const target=id.parse(req.params.id);
+      const editable=path==='parts'?{polling_station_name:label,polling_station_address:label}:{name_hi:label,name_en:label};
+      const data=z.strictObject(editable).partial().parse(req.body);
+      if(!Object.keys(data).length)reject();
+      await mutate(req,res,path+'.edit',async session=>{
+        const result=await Model.updateOne({_id:target},{$set:data},{session,runValidators:true});
+        if(!result.matchedCount)reject();return {target,body:{updated:true}};
+      });
+    });
+    router.post('/'+path+'/:id/archive',async(req,res)=>{
+      const target=id.parse(req.params.id);
+      await mutate(req,res,path+'.archive',async session=>{
+        const child=hierarchy.find(item=>item[2]===Model);
+        if(child && await child[1].exists({[child[3]]:target}).session(session))reject();
+        if(path==='vidhan-sabhas' && await Client.exists({vidhan_sabha_id:target}).session(session))reject();
+        if(path==='parts' && (await Client.exists({assigned_part_ids:target}).session(session) || await ImportJob.exists({part_id:target}).session(session)))reject();
+        const result=await Model.updateOne({_id:target},{$set:{is_active:false}},{session});
+        if(!result.matchedCount)reject();return {target,body:{archived:true}};
+      });
+    });
     router.post('/'+path,async(req,res)=>{
       const {parent,...data}=z.strictObject({...fields,...(Parent?{parent:id}:{})}).parse(req.body);
       await mutate(req,res,path+'.create',async session=>{
-        const location=Parent?await Parent.findOne({_id:parent,is_active:true}).session(session):null;
+        const location=Parent?await Parent.findOneAndUpdate({_id:parent,is_active:true},{$inc:{__v:1}},{session,new:true}):null;
         if(Parent&&!location)reject();
         const [doc]=await Model.create([{...data,...ancestry(location,parentKey)}],{session});
         return {target:doc._id,body:{id:doc._id}};
@@ -90,7 +111,7 @@ export function management(){
     if(new Date(data.expires_at)<=new Date() || (data.part_access_mode==='all'&&data.assigned_part_ids.length))reject();
     const key=token();
     await mutate(req,res,'client.create',async session=>{
-      const assembly=await Assembly.findOne({_id:parent,is_active:true}).session(session);
+      const assembly=await Assembly.findOneAndUpdate({_id:parent,is_active:true},{$inc:{__v:1}},{session,new:true});
       if(!assembly)reject();
       const scope=ancestry(assembly,'vidhan_sabha_id');
       const count=await Part.countDocuments({...scope,is_active:true,_id:{$in:data.assigned_part_ids}}).session(session);
