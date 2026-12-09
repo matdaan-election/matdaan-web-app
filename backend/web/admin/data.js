@@ -1,0 +1,171 @@
+const dataRefs = [];
+let stateTicket = 0;
+let districtTicket = 0;
+const $ = id => document.getElementById(id);
+
+function buildDataScope() {
+  dataRefs[0] = $('data-state');
+  dataRefs[1] = $('data-city');
+  if (!dataRefs[0] || dataRefs[0].dataset.bound) return;
+  dataRefs[0].dataset.bound = '1';
+  dataRefs[0].onchange = () => loadDistricts().catch(fail);
+}
+
+async function loadStates() {
+  buildDataScope();
+  if (!window.matdaanAdmin?.request || !dataRefs[0]) return;
+  const ticket = ++stateTicket;
+  dataRefs[0].replaceChildren(new Option('Select state / राज्य चुनें', ''));
+  dataRefs[1].replaceChildren(new Option('Select district / जिला चुनें', ''));
+  let after = null;
+  do {
+    const params = new URLSearchParams();
+    if (after) params.set('after', after);
+    const page = await window.matdaanAdmin.request('states?' + params);
+    if (ticket !== stateTicket) return;
+    for (const row of page.items) {
+      dataRefs[0].add(new Option(row.name_hi || row.name_en, row._id));
+    }
+    after = page.next;
+  } while (after);
+  if (dataRefs[0].options.length <= 1) {
+    note('No state found. Open Dashboard → expand “Add state” and create one first.');
+  } else note('');
+}
+
+async function loadDistricts() {
+  const state = dataRefs[0]?.value;
+  const ticket = ++districtTicket;
+  dataRefs[1].replaceChildren(new Option('Select district / जिला चुनें', ''));
+  if (!state) return;
+  let after = null;
+  do {
+    const params = new URLSearchParams({parent: state});
+    if (after) params.set('after', after);
+    const page = await window.matdaanAdmin.request('cities?' + params);
+    if (ticket !== districtTicket || dataRefs[0].value !== state) return;
+    for (const row of page.items) {
+      dataRefs[1].add(new Option(row.name_hi || row.name_en, row._id));
+    }
+    after = page.next;
+  } while (after);
+  if (dataRefs[1].options.length === 1) {
+    note('No district in this state. Dashboard → “Add district” first.');
+  }
+}
+
+function note(text) { const el = $('data-status'); if (el) el.textContent = text || ''; }
+function fail() { note('Could not load states or districts. Sign in again and retry.'); }
+
+function renderSaved(items) {
+  const board = $('saved-constituencies');
+  if (!board) return;
+  board.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement('p');
+    empty.className = 'subtitle';
+    empty.textContent = 'None yet. A saved constituency shows here, on the Dashboard, and in the Clients list.';
+    board.append(empty);
+    return;
+  }
+  for (const row of items) {
+    const line = document.createElement('p');
+    line.textContent = [row.name_hi || row.name_en, 'AC ' + row.ac_number, row.city, row.state, row.voters + ' voters'].filter(Boolean).join(' · ');
+    board.append(line);
+  }
+}
+
+async function refreshSaved() {
+  if (!window.matdaanAdmin?.request) return;
+  const data = await window.matdaanAdmin.request('constituencies');
+  renderSaved(data.items || []);
+}
+
+function syncEnglish() {
+  const hi = $('data-name-hi').value.trim();
+  if (!$('data-name-en').value.trim() && hi) $('data-name-en').value = hi;
+}
+
+async function initDataTab() {
+  if (!window.matdaanAdmin?.request) return;
+  buildDataScope();
+  if (!dataRefs[0] || dataRefs[0].options.length <= 1) await loadStates();
+  await refreshSaved();
+}
+
+function syncAfterImport() {
+  refreshSaved().catch(() => {});
+  if (window.matdaanClients?.reloadConstituencies) window.matdaanClients.reloadConstituencies();
+  if (window.matdaanAdmin?.reloadDashboardScope) window.matdaanAdmin.reloadDashboardScope();
+}
+
+$('data-name-hi')?.addEventListener('input', syncEnglish);
+
+$('data-file')?.addEventListener('change', async () => {
+  const file = $('data-file').files[0];
+  if (!file) { $('data-preview').hidden = true; return; }
+  note('Reading file…');
+  try {
+    const body = new FormData();
+    body.set('file', file);
+    const summary = await window.matdaanAdmin.request('imports/inspect', body);
+    if (summary.constituency && !$('data-name-hi').value) $('data-name-hi').value = summary.constituency;
+    if (summary.ac_number && !$('data-ac').value) $('data-ac').value = summary.ac_number;
+    syncEnglish();
+    $('data-preview-text').textContent = [
+      summary.rows + ' voters',
+      (summary.parts?.length || 0) + ' parts',
+      summary.state,
+      summary.existing_id ? 'Will update existing records' : 'New import'
+    ].filter(Boolean).join(' · ');
+    $('data-preview').hidden = false;
+    note(dataRefs[0]?.value ? '' : 'Choose state and district above, then save.');
+  } catch {
+    $('data-preview').hidden = true;
+    note('Could not read this workbook.');
+  }
+});
+
+$('data-form')?.addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = $('data-save');
+  btn.disabled = true;
+  note('Saving constituency and importing voters…');
+  try {
+    buildDataScope();
+    const city = dataRefs[1]?.value;
+    const state = dataRefs[0]?.value;
+    const hi = $('data-name-hi').value.trim();
+    const en = $('data-name-en').value.trim() || hi;
+    const file = $('data-file').files[0];
+    if (!state) throw Object.assign(new Error('state'), {reason: 'state'});
+    if (!city) throw Object.assign(new Error('city'), {reason: 'city'});
+    if (!hi || !file) throw Object.assign(new Error('form'), {reason: 'form'});
+    const body = new FormData();
+    body.set('file', file);
+    body.set('city_id', city);
+    body.set('constituency_name', hi);
+    body.set('name_hi', hi);
+    body.set('name_en', en);
+    if ($('data-ac').value) body.set('ac_number', $('data-ac').value.trim());
+    const saved = await window.matdaanAdmin.request('imports/workbook', body);
+    note('Saved · ' + saved.voters + ' voters · ' + saved.parts + ' parts · ' + (saved.name_hi || saved.name_en));
+    $('data-form').reset();
+    $('data-preview').hidden = true;
+    await loadStates();
+    syncAfterImport();
+  } catch (error) {
+    syncAfterImport();
+    const reason = error?.reason;
+    if (error?.payload?.constituency_id) {
+      note('Constituency saved. It is on the Dashboard and in Clients. The Excel file was not imported — use columns for serial number and voter name.');
+    } else {
+      note(reason === 'state' ? 'Select a state / राज्य चुनें' : reason === 'city' ? 'Select a district / जिला चुनें' : 'Import failed. Check location, names and the Excel file.');
+    }
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+window.matdaanData = {init: initDataTab};
+document.addEventListener('matdaan-auth', () => initDataTab().catch(fail));

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#1e3a8a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Matdaan">
+  <title>मतदाता खोज पोर्टल · Matdaan</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/assets/matdaan.css">
+  <script defer src="/client/app.js"></script>
+</head>
+<body class="client-page">
+  <header id="site-header">
+    <div class="portal-brand">
+      <div id="gate-brand" class="gate-brand">
+        <span class="mark" aria-hidden="true">✓</span>
+        <div><small>MATDAAN</small><h1>मतदाता पोर्टल</h1></div>
+      </div>
+      <div id="portal-brand" class="portal-brand" hidden>
+        <h1 id="portal-title">मतदाता खोज पोर्टल</h1>
+        <p id="portal-sub"></p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span id="worker-badge" class="worker-badge" hidden></span>
+      <span id="net" class="net-pill">Online</span>
+      <button id="logout" class="header-btn logout" type="button" hidden>लॉगआउट</button>
+    </div>
+  </header>
+  <main>
+    <form id="gate" class="gate-card card">
+      <div class="gate-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 7a2 2 0 0 1 2 2m4 0a6 6 0 0 1-7.7 5.7L11 17H9v2H7v2H4a1 1 0 0 1-1-1v-2.6l6.3-6.4A6 6 0 1 1 21 9Z"/></svg></div>
+      <h2>Activate your subscription</h2>
+      <p class="subtitle">Enter the subscription key and password from your administrator.</p>
+      <label>Subscription key<input id="key" required name="key" autocomplete="off" spellcheck="false"></label>
+      <label>Password<input id="password" required name="password" type="password" minlength="8" autocomplete="current-password"></label>
+      <button>Activate &amp; enter →</button>
+      <button id="offline-entry" class="secondary" type="button" hidden>Open saved directory</button>
+    </form>
+
+    <div id="app" hidden>
+      <section class="banner-zone" aria-label="Campaign banner">
+        <img id="banner" class="banner-image" alt="" hidden>
+        <div id="banner-fallback" class="banner-fallback">
+          <div class="banner-fallback__left">
+            <span class="banner-tag">जनजागरूकता संदेश</span>
+            <strong id="banner-headline">आपका मत, आपका अधिकार</strong>
+            <p id="banner-subline">लोकतंत्र के महापर्व में अवश्य मतदान करें</p>
+          </div>
+          <div class="banner-fallback__right">
+            <strong>मतदान तिथि: शीघ्र घोषित / 2027</strong>
+            <p>प्रातः 7:00 बजे से सायं 6:00 बजे तक</p>
+            <p id="banner-helpline" class="banner-helpline" hidden></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="search-panel card">
+        <div class="search-bar">
+          <span class="search-icon" aria-hidden="true">⌕</span>
+          <input id="query" type="search" autocomplete="off" placeholder="नाम, पिता/पति, EPIC, मकान सं., क्र.सं. से खोजें | Search by name, EPIC, house, serial">
+        </div>
+        <div class="filter-grid">
+          <label class="filter-field">अनुभाग / Section
+            <select id="filter-section"><option value="">सभी अनुभाग (All Sections)</option></select>
+          </label>
+          <div class="filter-field gender-field">
+            <span>लिंग / Gender</span>
+            <div id="gender-toggle" class="gender-toggle" role="group" aria-label="Gender">
+              <button type="button" data-gender="" class="active">सभी</button>
+              <button type="button" data-gender="male">पुरुष</button>
+              <button type="button" data-gender="female">महिला</button>
+            </div>
+          </div>
+          <label class="filter-field">आयु वर्ग / Age group
+            <select id="filter-age"><option value="">सभी आयु वर्ग (All Ages)</option></select>
+          </label>
+          <label class="filter-field">क्रम / Sort
+            <select id="filter-sort">
+              <option value="sr">क्रम संख्या अनुसार (Sr. No.)</option>
+              <option value="name">नाम अनुसार (Name)</option>
+            </select>
+          </label>
+        </div>
+        <div class="search-panel__foot">
+          <p id="result-count">कुल परिणाम: 0 मतदाता</p>
+          <div class="search-panel__actions">
+            <button id="reset-filters" class="link-btn" type="button">फ़िल्टर रीसेट / Reset</button>
+            <button id="refresh-data" class="link-btn" type="button">अपडेट डेटा / Sync</button>
+          </div>
+        </div>
+        <p id="offline-note" class="offline-note"></p>
+      </section>
+
+      <div id="results" class="voter-grid"></div>
+      <button id="more" class="load-more secondary" type="button" hidden>और देखें / Load more</button>
+      <p id="sync" role="status" class="sync-status"></p>
+    </div>
+    <p id="status" role="status"></p>
+  </main>
+
+  <dialog id="detail-dialog" class="portal-dialog detail-dialog">
+    <div class="dialog-head">
+      <div>
+        <h2>मतदाता विवरण / Voter Details</h2>
+        <p id="detail-kicker"></p>
+      </div>
+      <button type="button" class="dialog-close" data-close aria-label="Close">×</button>
+    </div>
+    <div id="detail-body" class="dialog-body"></div>
+    <div class="dialog-foot">
+      <button type="button" class="secondary" data-close>बंद करें</button>
+      <button type="button" id="detail-slip" class="green">मतदाता पर्ची बनाएं / Voter Slip</button>
+    </div>
+  </dialog>
+
+  <dialog id="slip-dialog" class="portal-dialog slip-dialog">
+    <div class="dialog-head slip-head">
+      <div>
+        <h2>मतदाता पर्ची / Voter Slip Designer</h2>
+        <p>Ready to share as PNG image on WhatsApp</p>
+      </div>
+      <button type="button" class="dialog-close" data-close aria-label="Close">×</button>
+    </div>
+    <div class="dialog-body slip-body">
+      <div id="slip-preview" class="slip-preview"></div>
+      <label class="slip-phone">WhatsApp मोबाइल नंबर (वैकल्पिक / Optional +91)
+        <input id="slip-phone" inputmode="numeric" maxlength="10" placeholder="10-digit mobile">
+      </label>
+      <div class="slip-actions">
+        <button type="button" id="slip-whatsapp" class="green">WhatsApp पर इमेज भेजें</button>
+        <button type="button" id="slip-download" class="primary">पर्ची डाउनलोड (PNG)</button>
+        <button type="button" id="slip-text" class="secondary green-outline">WhatsApp टेक्स्ट शेयर</button>
+        <button type="button" id="slip-print" class="secondary">प्रिंट करें / Print</button>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

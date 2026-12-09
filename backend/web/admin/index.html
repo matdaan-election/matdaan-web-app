@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Matdaan Admin</title>
+  <link rel="stylesheet" href="/assets/matdaan.css">
+  <script defer src="/admin/manage.js"></script>
+  <script defer src="/assets/access.js"></script>
+</head>
+<body class="admin-page">
+<header>
+  <div class="brand">
+    <span class="mark" aria-hidden="true">✓</span>
+    <div>
+      <small>MATDAAN ADMIN</small>
+      <h1 data-en="Campaign control" data-hi="अभियान नियंत्रण">अभियान नियंत्रण</h1>
+    </div>
+  </div>
+  <div class="header-actions">
+    <select aria-label="Language" id="language"><option value="hi">हिन्दी</option><option value="en">English</option></select>
+    <a class="button secondary" href="/">Client portal</a>
+  </div>
+</header>
+<main>
+  <form id="gate" class="gate-card card">
+    <div class="gate-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 7a2 2 0 0 1 2 2m4 0a6 6 0 0 1-7.7 5.7L11 17H9v2H7v2H4a1 1 0 0 1-1-1v-2.6l6.3-6.4A6 6 0 1 1 21 9Z"/></svg></div>
+    <h2>Admin sign in</h2>
+    <p class="subtitle">Owner access only</p>
+    <label>Email<input required type="email" name="email" autocomplete="username"></label>
+    <label>Password<input required type="password" name="password" autocomplete="current-password"></label>
+    <button>Open dashboard →</button>
+  </form>
+
+  <div id="private" hidden>
+    <div class="portal-heading admin-intro">
+      <div>
+        <h2>Admin dashboard</h2>
+        <p class="subtitle">Dashboard · Clients · Constituency data</p>
+      </div>
+      <button id="logout" class="secondary" type="button">Sign out</button>
+    </div>
+
+    <nav class="admin-tabs" aria-label="Admin sections">
+      <button type="button" class="admin-tab" data-tab="dashboard" aria-selected="true">
+        <span class="tab-icon" aria-hidden="true">◉</span>
+        <span class="tab-label">Dashboard<br><small>Overview</small></span>
+      </button>
+      <button type="button" class="admin-tab" data-tab="clients" aria-selected="false">
+        <span class="tab-icon" aria-hidden="true">◎</span>
+        <span class="tab-label">Clients<br><small>Subscriptions</small></span>
+      </button>
+      <button type="button" class="admin-tab" data-tab="data" aria-selected="false">
+        <span class="tab-icon" aria-hidden="true">▣</span>
+        <span class="tab-label">Constituency<br><small>Excel upload</small></span>
+      </button>
+    </nav>
+
+    <div id="controls">
+      <section data-panel="dashboard" class="panel">
+        <section class="card scope-card">
+          <h2>Filter overview</h2>
+          <p class="subtitle">State → District → Constituency → Part (optional)</p>
+          <div id="dashboard-scope" class="form-grid"></div>
+          <div class="row-actions">
+            <button type="button" id="refresh-metrics" class="green">Refresh numbers</button>
+            <button type="button" id="show-activity" class="secondary">Recent activity</button>
+          </div>
+        </section>
+        <section class="card">
+          <h2>Saved constituencies</h2>
+          <p class="subtitle">These also appear in the Clients dropdown, and in the filter above after you pick the same district.</p>
+          <div id="constituency-board"></div>
+        </section>
+        <ul id="results" class="metrics"></ul>
+        <div id="dashboard-advanced"></div>
+      </section>
+
+      <section data-panel="clients" class="panel" hidden>
+        <section class="card" id="client-editor" hidden>
+          <h2 id="editor-title">Add client</h2>
+          <p class="subtitle">Choose a saved constituency. Key and password are created for you.</p>
+          <form id="client-form">
+            <label>Constituency / विधानसभा<select id="constituency" required></select></label>
+            <label>Banner<input id="banner-file" type="file" accept="image/png,image/jpeg,image/webp"><img id="banner-preview" alt="" hidden></label>
+            <div class="form-grid">
+              <label>Client name<input id="client-name" required maxlength="200"></label>
+              <label>Expiry<input id="client-expiry" type="date" required></label>
+              <label>Information header<input id="client-header" maxlength="200"></label>
+              <label>Helpline<input id="client-helpline" maxlength="40"></label>
+            </div>
+            <div class="credential-box">
+              <label>Subscription key<input id="client-key" readonly tabindex="-1"></label>
+              <label>Password<input id="client-password" readonly tabindex="-1" autocomplete="new-password"></label>
+            </div>
+            <div id="credential-tools" class="client-actions" hidden>
+              <button type="button" id="regen-key" class="secondary">Regenerate subscription key</button>
+              <button type="button" id="change-password" class="secondary">Change password</button>
+            </div>
+            <div id="roll-replace" hidden>
+              <h3>Update voter roll</h3>
+              <p class="subtitle">Upload a new Excel for this constituency. Previous voters for this constituency are removed. The constituency record stays.</p>
+              <label class="file-drop">New Excel / CSV<input id="roll-file" type="file" accept=".xlsx,.xls,.csv"></label>
+              <label class="check"><input id="roll-replace-confirm" type="checkbox"> Remove previous voter data for this constituency and import this file</label>
+            </div>
+            <p id="locked-constituency" class="subtitle" hidden></p>
+            <div class="client-actions">
+              <button type="submit" id="save-client">Save client</button>
+              <button type="button" id="cancel-client" class="secondary">Cancel</button>
+            </div>
+            <p id="client-status" role="status"></p>
+          </form>
+        </section>
+        <section class="card" id="client-result" hidden>
+          <h2>Share these credentials</h2>
+          <p class="subtitle">Copy now. The password is not shown again.</p>
+          <p id="result-key"></p>
+          <p id="result-password"></p>
+          <button type="button" id="copy-result">Copy</button>
+        </section>
+        <section class="card">
+          <div class="portal-heading">
+            <div><h2>All clients</h2><p class="subtitle">Enable, edit, or clone for the same constituency.</p></div>
+            <button type="button" id="add-client">Add client</button>
+          </div>
+          <div id="client-list"></div>
+        </section>
+      </section>
+
+      <section data-panel="data" class="panel" hidden>
+        <section class="card data-card">
+          <h2>Add constituency &amp; voter roll</h2>
+          <p class="subtitle">Step 1: choose location. Step 2: name the constituency. Step 3: upload the Excel file.</p>
+          <form id="data-form">
+            <div class="steps">
+              <div class="step">
+                <h3>1 · Location</h3>
+                <p class="subtitle">No state yet? Dashboard tab → “Add state” / “Add district”.</p>
+                <div id="data-scope" class="form-grid two">
+                  <label>State / राज्य<select id="data-state" required><option value="">Select state / राज्य चुनें</option></select></label>
+                  <label>District / जिला<select id="data-city" required><option value="">Select district / जिला चुनें</option></select></label>
+                </div>
+              </div>
+              <div class="step">
+                <h3>2 · Constituency</h3>
+                <div class="form-grid">
+                  <label>Name (Hindi)<input id="data-name-hi" required maxlength="200" placeholder="महाराजपुर"></label>
+                  <label>Name (English)<input id="data-name-en" maxlength="200" placeholder="Maharajpur"></label>
+                  <label>AC number<input id="data-ac" inputmode="numeric" placeholder="217"></label>
+                </div>
+              </div>
+              <div class="step">
+                <h3>3 · Voter workbook</h3>
+                <label class="file-drop">Excel / CSV<input id="data-file" type="file" accept=".xlsx,.xls,.csv" required></label>
+                <p class="subtitle">Sheet: मतदाता सूची or Voter List. Max 50,000 rows.</p>
+                <div id="data-preview" class="detected" hidden>
+                  <strong>File summary</strong>
+                  <p id="data-preview-text"></p>
+                </div>
+              </div>
+            </div>
+            <button type="submit" id="data-save">Save constituency &amp; import voters</button>
+            <p id="data-status" role="status"></p>
+          </form>
+        </section>
+        <section class="card">
+          <h2>Already saved</h2>
+          <div id="saved-constituencies"></div>
+        </section>
+      </section>
+    </div>
+    <p id="admin-status" role="status"></p>
+  </div>
+  <p id="status" role="status"></p>
+</main>
+<footer>Matdaan · Election campaigning portal</footer>
+</body>
+</html>

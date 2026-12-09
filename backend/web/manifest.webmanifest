@@ -1,0 +1,9 @@
+{
+  "name": "Matdaan",
+  "short_name": "Matdaan",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fffaf6",
+  "theme_color": "#fffaf6",
+  "description": "Offline voter directory for an election campaign."
+}

@@ -1,0 +1,281 @@
+"""Read a bounded upload and stream validated source rows to the staging process."""
+import contextlib
+import csv
+import json
+import pathlib
+import sys
+import unicodedata
+import zipfile
+
+MAX_ROWS = 50000
+MAX_BYTES = 12 * 1024 * 1024
+ALIASES = {
+    "sr_no": ["serial number", "sr no", "sr_no", "क्रम संख्या", "क्रमांक", "क्र सं", "क्र.सं.", "क्र.सं"],
+    "epic_no": ["epic", "epic no", "epic number", "epic_no", "ईपिक संख्या", "मतदाता पहचान पत्र संख्या", "मतदाता पहचान पत्र सं.", "मतदाता पहचान पत्र सं. (EPIC)"],
+    "name_hi": ["name_hi", "name hindi", "मतदाता का नाम", "मतदाता नाम", "नाम"],
+    "name_en": ["name_en", "name english", "voter name english", "मतदाता का नाम (English)"],
+    "name_source": ["voter name", "name"],
+    "relation_type": ["relation type", "संबंध", "संबंध प्रकार", "सम्बन्ध का प्रकार", "सम्बन्ध प्रकार"],
+    "relation_name_hi": ["relation_name_hi", "संबंधी का नाम", "रिश्तेदार का नाम"],
+    "relation_name_en": ["relation_name_en", "संबंधी का नाम (English)", "रिश्तेदार का नाम (English)"],
+    "relative_source": ["relative name", "relation name"],
+    "house_no": ["house no", "house number", "मकान संख्या", "मकान नंबर"],
+    "age": ["age", "उम्र", "आयु"],
+    "age_group": ["age group", "आयु वर्ग"],
+    "gender": ["gender", "लिंग"],
+    "section": ["section", "अनुभाग"],
+    "page_no": ["page no", "page number", "पृष्ठ संख्या", "पृष्ठ सं.", "पृष्ठ सं"],
+    "photo_status": ["photo status", "फोटो स्थिति"],
+    "part_no": ["part no", "part number", "भाग संख्या"],
+    "constituency": ["constituency", "vidhan sabha", "विधानसभा"],
+    "state": ["state", "राज्य"],
+    "lok_sabha": ["lok sabha", "लोकसभा"],
+    "polling_station_name": ["polling station", "polling station name", "मतदान स्थल का नाम", "मतदान केंद्र"],
+    "polling_station_address": ["polling station address", "polling address", "मतदान स्थल का पता"],
+}
+META = ("constituency", "state", "lok_sabha", "polling_station_name", "polling_station_address")
+def clean_header(value):
+    return " ".join(unicodedata.normalize("NFC", str(value)).lower().replace(".", "").strip().split())
+HEADERS = {clean_header(title): key for key, aliases in ALIASES.items() for title in aliases}
+
+def pick_sheet(names):
+    for candidate in ("मतदाता सूची", "Voter List", "Voters"):
+        if candidate in names:
+            return candidate
+    for name in names:
+        if "मतदाता" in name or "voter" in name.lower():
+            return name
+    if len(names) == 1:
+        return names[0]
+    return None
+
+def read_rows(path, fmt, stack):
+    if path.stat().st_size > MAX_BYTES:
+        raise ValueError()
+    if fmt == "csv":
+        source = stack.enter_context(path.open(encoding="utf-8-sig", newline=""))
+        return csv.reader(source, strict=True)
+    if fmt == "xlsx":
+        import defusedxml
+        import openpyxl
+        with zipfile.ZipFile(path) as archive:
+            entries = archive.infolist()
+            if len(entries) > 600 or sum(entry.file_size for entry in entries) > 64 * 1024**2:
+                raise ValueError()
+            if any(entry.flag_bits & 1 or "vbaproject" in entry.filename.lower() for entry in entries):
+                raise ValueError()
+        workbook = openpyxl.load_workbook(stack.enter_context(path.open("rb")), read_only=True, data_only=False, keep_links=False)
+        stack.callback(workbook.close)
+        sheet_name = pick_sheet(workbook.sheetnames)
+        sheet = workbook[sheet_name] if sheet_name else None
+        if sheet is None or (sheet.max_column or 0) > 100 or (sheet.max_row or 0) > MAX_ROWS + 10:
+            raise ValueError()
+        return sheet.iter_rows(values_only=True)
+    if fmt == "xls":
+        import xlrd
+        with path.open("rb") as fh:
+            if fh.read(8) != bytes.fromhex("d0cf11e0a1b11ae1"):
+                raise ValueError()
+        workbook = xlrd.open_workbook(path, on_demand=True)
+        stack.callback(workbook.release_resources)
+        sheet_name = pick_sheet(workbook.sheet_names())
+        sheet = workbook.sheet_by_name(sheet_name) if sheet_name else None
+        if sheet is None or sheet.ncols > 100 or sheet.nrows > MAX_ROWS + 10:
+            raise ValueError()
+        return (sheet.row_values(i) for i in range(sheet.nrows))
+    raise ValueError()
+
+def classify(key):
+    low = clean_header(key)
+    folded = key.replace(" ", "")
+    if "विधानसभाक्रमांक" in folded or "ac number" in low or low in ("ac no", "ac"):
+        return "ac_number"
+    if "विधानसभा" in folded or "vidhan sabha" in low or low == "constituency":
+        return "constituency"
+    if key == "राज्य" or low == "state":
+        return "state"
+    if "लोकसभा" in key or "संसदीय" in key or "lok sabha" in low:
+        return "lok_sabha"
+    if "जिला" in key or low == "district":
+        return "district"
+    if "मतदान स्थल का नाम" in key or low == "polling station":
+        return "polling_station_name"
+    if "मतदान स्थल का पता" in key or "polling address" in low:
+        return "polling_station_address"
+    if key == "भाग संख्या" or low in ("part no", "part number"):
+        return "part_no"
+    return None
+
+def absorb_pair(result, key, val):
+    field = classify(key)
+    if not field or not val or field in result:
+        return
+    if field == "ac_number":
+        digits = "".join(ch for ch in val if ch.isdigit())
+        if digits:
+            result[field] = int(digits)
+        return
+    result[field] = val
+
+def absorb_row(result, row):
+    cells = []
+    for value in row:
+        text = "" if value is None else str(value).strip()
+        if text:
+            cells.append(text)
+    if len(cells) >= 2:
+        absorb_pair(result, cells[0], cells[1])
+
+def read_summary(path, fmt):
+    result = {}
+    if fmt == "csv":
+        with path.open(encoding="utf-8-sig", newline="") as source:
+            for index, row in enumerate(csv.reader(source, strict=True)):
+                if index >= 8:
+                    break
+                absorb_row(result, row)
+        return result
+    if fmt == "xlsx":
+        import openpyxl
+        # The upload is stored without an extension. openpyxl rejects a path it cannot classify.
+        handle = path.open("rb")
+        try:
+            workbook = openpyxl.load_workbook(handle, read_only=True, data_only=False, keep_links=False)
+        except Exception:
+            handle.close()
+            raise
+        try:
+            names = [name for name in workbook.sheetnames if "सारांश" in name or "summary" in name.lower()]
+            picked = pick_sheet(workbook.sheetnames)
+            sheets = [workbook[name] for name in names] if names else ([workbook[picked]] if picked else [])
+            for sheet in sheets:
+                if sheet is None:
+                    continue
+                for index, row in enumerate(sheet.iter_rows(values_only=True)):
+                    if index >= 40 and names:
+                        break
+                    if index >= 8 and not names:
+                        break
+                    absorb_row(result, row)
+                if names and result.get("constituency"):
+                    break
+        finally:
+            workbook.close()
+            handle.close()
+        return result
+    if fmt == "xls":
+        import xlrd
+        workbook = xlrd.open_workbook(file_contents=path.read_bytes())
+        try:
+            names = [name for name in workbook.sheet_names() if "सारांश" in name or "summary" in name.lower()]
+            chosen = names or ([pick_sheet(workbook.sheet_names())] if pick_sheet(workbook.sheet_names()) else [])
+            for name in chosen:
+                sheet = workbook.sheet_by_name(name)
+                limit = 40 if names else 8
+                for index in range(min(sheet.nrows, limit)):
+                    absorb_row(result, sheet.row_values(index))
+                if names and result.get("constituency"):
+                    break
+        finally:
+            workbook.release_resources()
+    return result
+
+def parse(rows, part_no, capture=None):
+    columns = None
+    for line, row in enumerate(rows, 1):
+        if line > MAX_ROWS + 10 or len(row) > 100:
+            raise ValueError()
+        if columns is None:
+            keys = [HEADERS.get(clean_header(v)) for v in row]
+            if "sr_no" in keys and any(k in keys for k in ("name_en", "name_hi", "name_source")):
+                known = [k for k in keys if k]
+                if len(set(known)) != len(known):
+                    raise ValueError()
+                columns = keys
+            elif line >= 10:
+                raise ValueError()
+            continue
+        if not any(v is not None and str(v).strip() for v in row):
+            continue
+        data = {}
+        for key, value in zip(columns, row):
+            if key is None or value is None or value == "":
+                continue
+            if isinstance(value, float) and value.is_integer():
+                value = int(value)
+            value = str(value)
+            if len(value) > 512 or value.lstrip().startswith("=") or "\x00" in value:
+                raise ValueError()
+            if key in ("age", "sr_no", "page_no", "part_no"):
+                value = int(value)
+                if value < 1 or (key == "age" and value > 125):
+                    raise ValueError()
+            if key in ("name_source", "relative_source"):
+                suffix = "hi" if any("ऀ" <= c <= "ॿ" for c in value) else "en"
+                key = ("name_" if key == "name_source" else "relation_name_") + suffix
+            if key in data:
+                raise ValueError()
+            data[key] = value
+        for key in META:
+            if key in data:
+                if capture is not None and not capture.get(key):
+                    capture[key] = data[key]
+                if key not in ("polling_station_name", "polling_station_address"):
+                    data.pop(key)
+        row_part = data.pop("part_no", None)
+        if not data.get("sr_no") or not (data.get("name_hi") or data.get("name_en")):
+            raise ValueError()
+        if part_no:
+            if (row_part if row_part is not None else part_no) != part_no:
+                raise ValueError()
+        else:
+            data["part_no"] = row_part or 1
+        yield data
+    if columns is None:
+        raise ValueError()
+
+def inspect(path, fmt):
+    summary = read_summary(path, fmt)
+    capture = {}
+    counts = {}
+    total = 0
+    with contextlib.ExitStack() as stack:
+        for record in parse(read_rows(path, fmt, stack), 0, capture):
+            total += 1
+            part = int(record["part_no"])
+            counts[part] = counts.get(part, 0) + 1
+    for key, value in capture.items():
+        summary.setdefault(key, value)
+    if not total:
+        raise ValueError()
+    sole = list(counts)
+    if len(sole) == 1 and sole[0] == 1 and summary.get("part_no"):
+        digits = "".join(ch for ch in str(summary["part_no"]) if ch.isdigit())
+        if digits and int(digits) not in (0, 1):
+            counts[int(digits)] = counts.pop(1)
+    return {
+        "state": summary.get("state") or "",
+        "district": summary.get("district") or "",
+        "constituency": summary.get("constituency") or "",
+        "lok_sabha": summary.get("lok_sabha") or "",
+        "ac_number": summary.get("ac_number") or None,
+        "part_no": summary.get("part_no") or "",
+        "polling_station_name": summary.get("polling_station_name") or "",
+        "polling_station_address": summary.get("polling_station_address") or "",
+        "rows": total,
+        "parts": [{"part_no": part, "count": counts[part]} for part in sorted(counts)],
+    }
+
+if __name__ == "__main__":
+    try:
+        source = pathlib.Path(sys.argv[1])
+        fmt = sys.argv[2]
+        mode = sys.argv[3]
+        if mode == "inspect":
+            print(json.dumps(inspect(source, fmt), ensure_ascii=False))
+        else:
+            with contextlib.ExitStack() as stack:
+                for record in parse(read_rows(source, fmt, stack), int(mode)):
+                    print(json.dumps(record, ensure_ascii=False))
+    except Exception:
+        sys.exit(2)

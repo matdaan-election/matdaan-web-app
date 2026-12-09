@@ -1,0 +1,624 @@
+const $ = id => document.getElementById(id);
+let pack = null;
+let records = [];
+let matches = [];
+let shown = 0;
+let events;
+let onlineSession = false;
+let activeRow = null;
+let genderFilter = '';
+const pageSize = 30;
+
+function db() {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('matdaan-directory', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('pack');
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+}
+async function withStore(mode, work) {
+  const database = await db();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = database.transaction('pack', mode);
+      const result = work(tx.objectStore('pack'));
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally { database.close(); }
+}
+async function readPack() {
+  const database = await db();
+  const saved = await new Promise((resolve, reject) => {
+    const tx = database.transaction('pack', 'readonly');
+    const meta = {};
+    const chunks = [];
+    tx.objectStore('pack').openCursor().onsuccess = event => {
+      const cursor = event.target.result;
+      if (!cursor) return;
+      if (cursor.key === 'meta') Object.assign(meta, cursor.value);
+      else if (String(cursor.key).startsWith('chunk-')) chunks.push(cursor.value);
+      cursor.continue();
+    };
+    tx.oncomplete = () => resolve(meta.client_id ? {...meta, records: chunks.flat()} : null);
+    tx.onerror = () => reject(tx.error);
+  });
+  database.close();
+  return saved;
+}
+async function savePack(meta, rows) {
+  const database = await db();
+  await new Promise((resolve, reject) => {
+    const tx = database.transaction('pack', 'readwrite');
+    const store = tx.objectStore('pack');
+    store.clear();
+    const {voters, ...rest} = meta;
+    store.put({...rest, total: voters, savedAt: new Date().toISOString()}, 'meta');
+    for (let index = 0; index < rows.length; index += 2000) store.put(rows.slice(index, index + 2000), 'chunk-' + index / 2000);
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+  database.close();
+}
+async function clearPack() {
+  await withStore('readwrite', store => store.clear());
+  pack = null;
+  records = [];
+}
+async function api(path, body) {
+  const response = await fetch('/api/v1/client' + path, {
+    credentials: 'same-origin', cache: 'no-store',
+    ...(body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
+  });
+  if (!response.ok) throw Object.assign(new Error(String(response.status)), {status: response.status});
+  return response.status === 204 ? null : response.json();
+}
+function message(text) { $('status').textContent = text || ''; }
+function usable(saved) { return saved && new Date(saved.expires_at) > new Date(); }
+function norm(value) { return String(value || '').normalize('NFC').trim().toLowerCase(); }
+function isMale(row) { return /पुरुष|^male$/i.test(row.gender || ''); }
+function isFemale(row) { return /महिला|^female$/i.test(row.gender || ''); }
+function genderLabel(row) {
+  if (isMale(row)) return 'पुरुष';
+  if (isFemale(row)) return 'महिला';
+  return row.gender || '';
+}
+function relationLine(row) {
+  const name = row.relation_name_hi || row.relation_name_en;
+  if (!name) return '';
+  const kind = row.relation_type || 'संबंधी';
+  return kind + ': ' + name + (row.relation_name_en && row.relation_name_hi ? ' (' + row.relation_name_en + ')' : '');
+}
+function constituencyLine(saved) {
+  const ac = saved.ac_number ? String(saved.ac_number) : '';
+  const name = saved.constituency || saved.constituency_en || '';
+  return [ac && name ? ac + ' - ' + name : name || ac, saved.constituency_en && saved.constituency !== saved.constituency_en ? '(' + saved.constituency_en + ')' : ''].filter(Boolean).join(' ');
+}
+function partLine(saved) {
+  const parts = saved.parts || [];
+  if (!parts.length) return '';
+  if (parts.length === 1) return 'भाग सं. ' + parts[0].part_no;
+  return parts.length + ' polling parts';
+}
+function showGate(text) {
+  document.body.classList.remove('portal-active');
+  $('app').hidden = true;
+  $('gate').hidden = false;
+  $('logout').hidden = true;
+  $('portal-brand').hidden = true;
+  $('gate-brand').hidden = false;
+  $('worker-badge').hidden = true;
+  $('offline-entry').hidden = !usable(pack);
+  message(text || '');
+}
+function setBanner(saved) {
+  const image = $('banner');
+  const fallback = $('banner-fallback');
+  if (saved.bannerUrl) {
+    image.src = saved.bannerUrl;
+    image.hidden = false;
+    fallback.style.display = 'none';
+  } else {
+    image.hidden = true;
+    image.removeAttribute('src');
+    fallback.style.display = '';
+    $('banner-headline').textContent = saved.campaign_title || 'आपका मत, आपका अधिकार';
+    $('banner-subline').textContent = saved.slogan || saved.adv_banner_caption || 'लोकतंत्र के महापर्व में अवश्य मतदान करें';
+    const helpline = $('banner-helpline');
+    if (saved.helpline) {
+      helpline.textContent = 'हेल्पलाइन: ' + saved.helpline;
+      helpline.hidden = false;
+    } else helpline.hidden = true;
+  }
+}
+function fillSectionFilter() {
+  const select = $('filter-section');
+  const current = select.value;
+  const sections = [...new Set(records.map(row => row.section).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'hi'));
+  select.replaceChildren(new Option(sections.length ? 'सभी अनुभाग (All Sections - ' + sections.length + ')' : 'सभी अनुभाग (All Sections)', ''));
+  for (const section of sections) select.add(new Option(section, section));
+  select.value = sections.includes(current) ? current : '';
+}
+function fillAgeFilter() {
+  const select = $('filter-age');
+  const current = select.value;
+  const groups = [...new Set(records.map(row => row.age_group).filter(Boolean))];
+  select.replaceChildren(new Option('सभी आयु वर्ग (All Ages)', ''));
+  for (const group of groups.sort((a, b) => a.localeCompare(b, 'hi'))) select.add(new Option(group, group));
+  select.value = groups.includes(current) ? current : '';
+}
+function showDirectory(saved) {
+  pack = saved;
+  records = saved.records || [];
+  document.body.classList.add('portal-active');
+  $('gate').hidden = true;
+  $('app').hidden = false;
+  $('logout').hidden = false;
+  $('gate-brand').hidden = true;
+  $('portal-brand').hidden = false;
+  $('worker-badge').hidden = false;
+  $('worker-badge').textContent = saved.client_name || 'Booth Worker';
+  const ac = saved.ac_number ? String(saved.ac_number) : '';
+  $('portal-title').textContent = 'मतदाता खोज पोर्टल' + (ac || saved.constituency ? ' - ' + [ac, saved.constituency].filter(Boolean).join(' ') : '');
+  $('portal-sub').textContent = [constituencyLine(saved), partLine(saved)].filter(Boolean).join(' · ');
+  setBanner(saved);
+  fillSectionFilter();
+  fillAgeFilter();
+  $('offline-note').textContent = navigator.onLine ? 'डेटा इस डिवाइस पर सहेजा गया है · offline उपलब्ध' : 'ऑफ़लाइन मोड · सहेजी गई सूची';
+  message('');
+  runSearch();
+}
+async function dataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+async function syncDirectory() {
+  const meta = await api('/directory/meta');
+  const rows = [];
+  let after = null;
+  do {
+    const page = await api('/directory' + (after ? '?after=' + encodeURIComponent(after) : ''));
+    rows.push(...page.items);
+    after = page.next;
+    $('sync').textContent = 'Saving voter list on this device · ' + rows.length.toLocaleString('en-IN') + (meta.voters ? ' / ' + Number(meta.voters).toLocaleString('en-IN') : '');
+  } while (after);
+  if (meta.banner) {
+    const image = await fetch('/api/v1/client/media/banner', {credentials: 'same-origin', cache: 'no-store'});
+    if (image.ok) meta.bannerUrl = await dataUrl(await image.blob());
+  }
+  await savePack(meta, rows);
+  $('sync').textContent = '';
+  return readPack();
+}
+function watchSession() {
+  events?.close();
+  events = new EventSource('/api/v1/client/session/events');
+  events.addEventListener('revoked', async () => {
+    events.close();
+    onlineSession = false;
+    await clearPack();
+    showGate('This subscription is no longer active.');
+  });
+  events.onerror = () => events.close();
+}
+function rowMatchesQuery(row, query) {
+  if (!query) return true;
+  const blob = [row.name_hi, row.name_en, row.epic_no, row.house_no, row.sr_no, row.relation_name_hi, row.relation_name_en, row.relation_type].map(norm).join(' ');
+  return blob.includes(query);
+}
+function activeFilters() {
+  return {
+    section: $('filter-section').value,
+    gender: genderFilter,
+    ageGroup: $('filter-age').value,
+    sort: $('filter-sort').value
+  };
+}
+function runSearch() {
+  const query = norm($('query').value);
+  const filters = activeFilters();
+  matches = records.filter(row => {
+    if (filters.section && row.section !== filters.section) return false;
+    if (filters.gender === 'male' && !isMale(row)) return false;
+    if (filters.gender === 'female' && !isFemale(row)) return false;
+    if (filters.ageGroup && row.age_group !== filters.ageGroup) return false;
+    if (!rowMatchesQuery(row, query)) return false;
+    return true;
+  });
+  if (filters.sort === 'name') {
+    matches.sort((a, b) => (a.name_hi || a.name_en || '').localeCompare(b.name_hi || b.name_en || '', 'hi'));
+  } else matches.sort((a, b) => (a.sr_no ?? 0) - (b.sr_no ?? 0));
+  shown = 0;
+  $('results').replaceChildren();
+  const total = records.length;
+  $('result-count').textContent = 'कुल परिणाम: ' + matches.length.toLocaleString('en-IN') + ' / ' + total.toLocaleString('en-IN') + ' मतदाता';
+  reveal();
+}
+function reveal() {
+  const slice = matches.slice(shown, shown + pageSize);
+  for (const row of slice) $('results').append(voterCard(row));
+  shown += slice.length;
+  $('more').hidden = shown >= matches.length;
+}
+function voterCard(row) {
+  const card = document.createElement('article');
+  card.className = 'voter-card';
+  const top = document.createElement('div');
+  top.className = 'voter-card__top';
+  const left = document.createElement('div');
+  const sr = document.createElement('div');
+  sr.className = 'voter-card__sr';
+  sr.textContent = '#' + row.sr_no;
+  const epic = document.createElement('div');
+  epic.className = 'voter-card__epic';
+  epic.textContent = row.epic_no || '—';
+  left.append(sr, epic);
+  const badge = document.createElement('span');
+  badge.className = 'voter-card__badge';
+  badge.textContent = [genderLabel(row), row.age ? row.age + ' वर्ष' : ''].filter(Boolean).join(' • ');
+  top.append(left, badge);
+  const name = document.createElement('div');
+  name.className = 'voter-card__name';
+  name.append(document.createTextNode(row.name_hi || row.name_en || '—'));
+  if (row.name_en && row.name_hi && row.name_en !== row.name_hi) {
+    const en = document.createElement('small');
+    en.textContent = row.name_en;
+    name.append(en);
+  }
+  const meta = document.createElement('p');
+  meta.className = 'voter-card__meta';
+  meta.textContent = [relationLine(row), row.house_no ? 'मकान सं.: ' + row.house_no : '', row.section ? 'अनुभाग: ' + row.section : ''].filter(Boolean).join('  ');
+  const actions = document.createElement('div');
+  actions.className = 'voter-card__actions';
+  const details = document.createElement('button');
+  details.type = 'button';
+  details.className = 'secondary';
+  details.textContent = 'विवरण / Details';
+  details.onclick = () => openDetail(row);
+  const slip = document.createElement('button');
+  slip.type = 'button';
+  slip.className = 'green';
+  slip.textContent = 'मतदाता पर्ची / Slip';
+  slip.onclick = () => openSlip(row);
+  actions.append(details, slip);
+  card.append(top, name, meta, actions);
+  return card;
+}
+function familyMembers(row) {
+  if (!row.house_no) return [];
+  return records.filter(other => other.house_no === row.house_no && String(other.id || other.sr_no) !== String(row.id || row.sr_no)).sort((a, b) => (a.sr_no ?? 0) - (b.sr_no ?? 0));
+}
+function detailRow(label, value) {
+  if (!value) return null;
+  const tr = document.createElement('tr');
+  const th = document.createElement('th');
+  th.textContent = label;
+  const td = document.createElement('td');
+  td.textContent = value;
+  tr.append(th, td);
+  return tr;
+}
+function openDetail(row) {
+  activeRow = row;
+  $('detail-kicker').textContent = 'क्र.सं. #' + row.sr_no + (row.epic_no ? ' • EPIC: ' + row.epic_no : '');
+  const table = document.createElement('table');
+  table.className = 'detail-table';
+  const body = document.createElement('tbody');
+  for (const item of [
+    detailRow('मतदाता नाम / Voter Name', [row.name_hi, row.name_en].filter(Boolean).join(' / ')),
+    detailRow(row.relation_type || 'संबंधी', [row.relation_name_hi, row.relation_name_en].filter(Boolean).join(' / ')),
+    detailRow('EPIC', row.epic_no),
+    detailRow('क्र.सं. / पृष्ठ', '#' + row.sr_no + (row.page_no ? ' / पृष्ठ ' + row.page_no : '')),
+    detailRow('आयु / लिंग', [row.age ? row.age + ' वर्ष' : '', genderLabel(row)].filter(Boolean).join(' / ')),
+    detailRow('मकान संख्या', row.house_no),
+    detailRow('अनुभाग', row.section),
+    detailRow('विधानसभा', constituencyLine(pack || {})),
+    detailRow('भाग संख्या', row.part_no ? String(row.part_no) : ''),
+    detailRow('मतदान केंद्र', [row.polling_station_name, row.polling_station_address].filter(Boolean).join(', ')),
+    detailRow('मतदान समय', 'मतदान तिथि: शीघ्र घोषित / 2027 • 7:00 AM – 6:00 PM'),
+    detailRow('हेल्पलाइन', pack?.helpline)
+  ]) if (item) body.append(item);
+  table.append(body);
+  const wrap = $('detail-body');
+  wrap.replaceChildren(table);
+  const family = familyMembers(row);
+  if (family.length) {
+    const block = document.createElement('div');
+    block.className = 'family-block';
+    const title = document.createElement('h3');
+    title.innerHTML = 'परिवार के सदस्य / Family Members (मकान सं. ' + row.house_no + ') <span class="family-count">' + family.length + '</span>';
+    block.append(title);
+    for (const member of family) {
+      const line = document.createElement('div');
+      line.className = 'family-row';
+      const text = document.createElement('div');
+      text.textContent = [member.name_hi || member.name_en, genderLabel(member), member.age ? member.age + ' वर्ष' : '', member.epic_no].filter(Boolean).join(' · ');
+      const actions = document.createElement('div');
+      const view = document.createElement('button');
+      view.type = 'button';
+      view.className = 'secondary';
+      view.textContent = 'देखें';
+      view.onclick = () => openDetail(member);
+      const slip = document.createElement('button');
+      slip.type = 'button';
+      slip.className = 'green';
+      slip.textContent = 'पर्ची';
+      slip.onclick = () => openSlip(member);
+      actions.append(view, slip);
+      line.append(text, actions);
+      block.append(line);
+    }
+    wrap.append(block);
+  }
+  $('detail-slip').onclick = () => { $('detail-dialog').close(); openSlip(row); };
+  $('detail-dialog').showModal();
+}
+function slipFooter() {
+  return (pack?.helpline ? 'हेल्पलाइन ' + pack.helpline + ' · ' : '') + 'मतदान अवश्य करें';
+}
+function slipHtml(row) {
+  const wrap = document.createElement('div');
+  wrap.className = 'slip-sheet';
+  wrap.innerHTML = '<div class="slip-sheet__hero">आपका मत, आपका अधिकार</div><div class="slip-sheet__title">मतदाता सूचना पर्ची | VOTER INFORMATION SLIP</div><div class="slip-sheet__bar"><span>विधानसभा: ' + constituencyLine(pack || {}) + '</span><span>भाग सं.: ' + (row.part_no || '—') + '</span></div><div class="slip-sheet__body"></div><div class="slip-sheet__station"></div><div class="slip-sheet__foot"></div>';
+  wrap.querySelector('.slip-sheet__foot').textContent = slipFooter();
+  const body = wrap.querySelector('.slip-sheet__body');
+  for (const [label, value] of [
+    ['क्र. सं.', '#' + row.sr_no],
+    ['EPIC', row.epic_no],
+    ['नाम', [row.name_hi, row.name_en].filter(Boolean).join(' / ')],
+    [row.relation_type || 'संबंधी', [row.relation_name_hi, row.relation_name_en].filter(Boolean).join(' / ')],
+    ['आयु / लिंग', [row.age ? row.age + ' yrs' : '', genderLabel(row)].filter(Boolean).join(' / ')],
+    ['मकान सं.', row.house_no],
+    ['अनुभाग', row.section]
+  ]) {
+    if (!value) continue;
+    const line = document.createElement('div');
+    line.className = 'slip-sheet__row';
+    line.innerHTML = '<span>' + label + '</span><strong>' + value + '</strong>';
+    body.append(line);
+  }
+  wrap.querySelector('.slip-sheet__station').textContent = 'मतदान केंद्र: ' + [row.polling_station_name, row.polling_station_address].filter(Boolean).join(', ');
+  return wrap;
+}
+function openSlip(row) {
+  activeRow = row;
+  $('slip-preview').replaceChildren(slipHtml(row));
+  $('slip-dialog').showModal();
+}
+function slipBlob() {
+  return new Promise((resolve, reject) => {
+    const row = activeRow;
+    if (!row) return reject(new Error('no row'));
+    const width = 720;
+    const font = '"Noto Sans Devanagari", system-ui, sans-serif';
+    const lines = [
+      ['क्र. सं.', '#' + row.sr_no],
+      ['EPIC', row.epic_no || ''],
+      ['नाम', [row.name_hi, row.name_en].filter(Boolean).join(' / ')],
+      [row.relation_type || 'संबंधी', [row.relation_name_hi, row.relation_name_en].filter(Boolean).join(' / ')],
+      ['आयु / लिंग', [row.age ? row.age + ' yrs' : '', genderLabel(row)].filter(Boolean).join(' / ')],
+      ['मकान सं.', row.house_no || ''],
+      ['अनुभाग', row.section || '']
+    ].filter(([, value]) => value);
+    const station = 'मतदान केंद्र: ' + [row.polling_station_name, row.polling_station_address].filter(Boolean).join(', ');
+    const footer = slipFooter();
+    const measure = document.createElement('canvas').getContext('2d');
+    measure.font = '13px ' + font;
+    const stationLines = wrapLines(measure, station, width - 88);
+    const bodyHeight = lines.length * 36;
+    const stationHeight = Math.max(72, stationLines.length * 20 + 28);
+    const height = 168 + bodyHeight + 16 + stationHeight + 24 + 52;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    const gradient = ctx.createLinearGradient(0, 0, width, 0);
+    gradient.addColorStop(0, '#ea580c');
+    gradient.addColorStop(1, '#1e3a8a');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, width, 72);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 26px ' + font;
+    ctx.fillText('आपका मत, आपका अधिकार', 24, 46);
+    ctx.fillStyle = '#172554';
+    ctx.fillRect(0, 72, width, 42);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 16px ' + font;
+    ctx.textAlign = 'center';
+    ctx.fillText('मतदाता सूचना पर्ची | VOTER INFORMATION SLIP', width / 2, 100);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(0, 114, width, 44);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '600 14px ' + font;
+    ctx.fillText('विधानसभा: ' + constituencyLine(pack || {}), 20, 142);
+    ctx.textAlign = 'right';
+    ctx.fillText('भाग सं.: ' + (row.part_no || '—'), width - 20, 142);
+    ctx.textAlign = 'left';
+    let y = 196;
+    for (const [label, value] of lines) {
+      ctx.fillStyle = '#64748b';
+      ctx.font = '600 14px ' + font;
+      ctx.fillText(label, 24, y);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '700 15px ' + font;
+      ctx.fillText(String(value).slice(0, 48), 180, y);
+      y += 36;
+    }
+    const boxY = y + 8;
+    ctx.strokeStyle = '#86efac';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(20, boxY, width - 40, stationHeight);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '13px ' + font;
+    stationLines.forEach((line, index) => ctx.fillText(line, 36, boxY + 28 + index * 20));
+    const footY = boxY + stationHeight + 16;
+    ctx.fillStyle = '#172554';
+    ctx.fillRect(0, footY, width, 52);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 15px ' + font;
+    ctx.textAlign = 'center';
+    ctx.fillText(footer, width / 2, footY + 32);
+    canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('blob')), 'image/png');
+  });
+}
+function wrapLines(ctx, text, maxWidth) {
+  const words = String(text || '').split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = '';
+  for (const word of words) {
+    const trial = line ? line + ' ' + word : word;
+    if (ctx.measureText(trial).width > maxWidth && line) {
+      lines.push(line);
+      line = word;
+    } else line = trial;
+  }
+  if (line) lines.push(line);
+  return lines.length ? lines : [''];
+}
+async function downloadSlip() {
+  const blob = await slipBlob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'matdaan-slip-' + (activeRow?.sr_no || 'voter') + '.png';
+  link.click();
+  URL.revokeObjectURL(url);
+}
+function slipText(row) {
+  return [
+    'मतदाता पर्ची · Matdaan',
+    (row.name_hi || row.name_en) + (row.name_en && row.name_hi ? ' / ' + row.name_en : ''),
+    'EPIC: ' + (row.epic_no || '—'),
+    'क्र.सं.: ' + row.sr_no,
+    constituencyLine(pack || {}),
+    'भाग: ' + (row.part_no || '—'),
+    [row.polling_station_name, row.polling_station_address].filter(Boolean).join(', ')
+  ].filter(Boolean).join('\n');
+}
+function whatsappNumber() {
+  const digits = String($('slip-phone').value || '').replace(/\D/g, '');
+  return digits.length === 10 ? '91' + digits : '';
+}
+$('query').addEventListener('input', () => runSearch());
+$('filter-section').onchange = runSearch;
+$('filter-age').onchange = runSearch;
+$('filter-sort').onchange = runSearch;
+for (const button of $('gender-toggle').querySelectorAll('button')) {
+  button.onclick = () => {
+    for (const peer of $('gender-toggle').querySelectorAll('button')) peer.classList.remove('active');
+    button.classList.add('active');
+    genderFilter = button.dataset.gender || '';
+    runSearch();
+  };
+}
+$('reset-filters').onclick = () => {
+  $('query').value = '';
+  $('filter-section').value = '';
+  $('filter-age').value = '';
+  $('filter-sort').value = 'sr';
+  genderFilter = '';
+  for (const button of $('gender-toggle').querySelectorAll('button')) button.classList.toggle('active', !button.dataset.gender);
+  runSearch();
+};
+$('more').onclick = reveal;
+$('refresh-data').onclick = async () => {
+  if (!navigator.onLine) { $('sync').textContent = 'Connect once to update the saved directory.'; return; }
+  $('refresh-data').disabled = true;
+  try { showDirectory(await syncDirectory()); }
+  catch { $('sync').textContent = 'The saved directory could not be updated.'; }
+  finally { $('refresh-data').disabled = false; }
+};
+for (const dialog of document.querySelectorAll('.portal-dialog')) {
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog) dialog.close();
+  });
+  for (const close of dialog.querySelectorAll('[data-close]')) close.onclick = () => dialog.close();
+}
+$('slip-download').onclick = () => downloadSlip().catch(() => $('sync').textContent = 'Slip PNG could not be created.');
+$('slip-print').onclick = () => window.print();
+$('slip-text').onclick = () => {
+  if (!activeRow) return;
+  const url = 'https://wa.me/?text=' + encodeURIComponent(slipText(activeRow));
+  window.open(url, '_blank', 'noopener');
+};
+$('slip-whatsapp').onclick = async () => {
+  if (!activeRow) return;
+  try {
+    const blob = await slipBlob();
+    const file = new File([blob], 'matdaan-slip.png', {type: 'image/png'});
+    if (navigator.share && navigator.canShare?.({files: [file]})) {
+      await navigator.share({files: [file], title: 'Matdaan slip', text: slipText(activeRow)});
+      return;
+    }
+  } catch { /* fall back to text */ }
+  const phone = whatsappNumber();
+  const url = 'https://wa.me/' + (phone ? phone + '?' : '?') + 'text=' + encodeURIComponent(slipText(activeRow) + '\n\n(Image: use Download PNG and attach manually)');
+  window.open(url, '_blank', 'noopener');
+};
+$('logout').onclick = async () => {
+  try { await api('/auth/logout', {}); } catch { /* local cleanup still runs */ }
+  events?.close();
+  onlineSession = false;
+  await clearPack();
+  $('gate').reset();
+  showGate('Signed out. The saved directory was removed from this device.');
+};
+$('offline-entry').onclick = () => { if (usable(pack)) showDirectory({...pack, records}); };
+$('gate').onsubmit = async event => {
+  event.preventDefault();
+  const button = event.target.querySelector('button');
+  button.disabled = true;
+  message('');
+  try {
+    await api('/auth/login', {key: $('key').value.trim(), password: $('password').value});
+    onlineSession = true;
+    $('sync').textContent = 'Downloading the voter directory…';
+    try {
+      showDirectory(await syncDirectory());
+    } catch {
+      showDirectory({client_name: 'Matdaan', records: [], parts: [], total: 0});
+      $('sync').textContent = 'Signed in. The voter list could not be saved on this device yet.';
+    }
+    watchSession();
+    $('gate').reset();
+  } catch (error) {
+    message(error.status === 401 || error.status === 400 ? 'The key or password could not be verified.' : 'Sign-in could not be completed. Try again.');
+  } finally { button.disabled = false; }
+};
+function network() {
+  $('net').textContent = navigator.onLine ? 'Online' : 'Offline';
+  $('net').className = navigator.onLine ? 'net-pill' : 'net-pill offline';
+  if (pack) $('offline-note').textContent = navigator.onLine ? 'डेटा इस डिवाइस पर सहेजा गया है · offline उपलब्ध' : 'ऑफ़लाइन मोड · सहेजी गई सूची';
+}
+window.addEventListener('online', network);
+window.addEventListener('offline', network);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+const incoming = new URL(location.href);
+const supplied = new URLSearchParams(incoming.hash.slice(1)).get('key') || incoming.searchParams.get('key');
+if (incoming.search || incoming.hash) history.replaceState(null, '', location.pathname);
+if (supplied) $('key').value = supplied;
+network();
+readPack().then(async saved => {
+  if (usable(saved)) { pack = saved; records = saved.records; showDirectory(saved); }
+  try {
+    await api('/session');
+    onlineSession = true;
+    if (!usable(saved) || !saved.records) showDirectory(await syncDirectory());
+    else {
+      const meta = await api('/directory/meta');
+      if (String(meta.client_id) !== String(saved.client_id) || meta.version !== saved.version || meta.expires_at !== saved.expires_at) showDirectory(await syncDirectory());
+      else if (meta.campaign_title !== saved.campaign_title || meta.helpline !== saved.helpline || meta.slogan !== saved.slogan || Boolean(meta.banner) !== Boolean(saved.bannerUrl)) showDirectory(await syncDirectory());
+    }
+    watchSession();
+  } catch {
+    if (!usable(saved)) showGate();
+  }
+}).catch(() => showGate());

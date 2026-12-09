@@ -1,0 +1,59 @@
+import csv
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+from openpyxl import Workbook
+
+class RollTest(unittest.TestCase):
+    def run_parser(self, path, fmt):
+        return subprocess.run([sys.executable, "-I", "workers/parse_roll.py", str(path), fmt, "3"], capture_output=True)
+    def test_xlsx_source_and_wrong_part(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp)/"roll.xlsx"
+            book = Workbook()
+            sheet = book.active
+            sheet.title = "मतदाता सूची"
+            sheet.append(["क्रमांक", "मतदाता का नाम", "भाग संख्या"])
+            sheet.append([1, "परीक्षण", 3])
+            book.save(path)
+            result = self.run_parser(path, "xlsx")
+            self.assertEqual(result.returncode, 0)
+            self.assertIn("परीक्षण", result.stdout.decode())
+            sheet["C2"] = 4
+            book.save(path)
+            self.assertNotEqual(self.run_parser(path,"xlsx").returncode,0)
+    def test_reject_formula_and_invalid_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=pathlib.Path(tmp)/"input"
+            path.write_text("serial number,voter name\n1,=SUM(A1)\n")
+            for fmt in ["csv","xlsx","xls"]:
+                self.assertNotEqual(self.run_parser(path,fmt).returncode,0)
+
+    def test_workbook_summary_and_multiple_parts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp)/"roll.xlsx"
+            book = Workbook()
+            summary = book.active
+            summary.title = "सारांश"
+            summary.append(["राज्य", "उत्तर प्रदेश"])
+            summary.append(["विधानसभा", "Maharajpur"])
+            summary.append(["विधानसभा क्रमांक", 217])
+            voters = book.create_sheet("मतदाता सूची")
+            voters.append(["क्रमांक", "मतदाता का नाम", "भाग संख्या"])
+            voters.append([1, "परीक्षण", 3])
+            voters.append([2, "दूसरा", 4])
+            book.save(path)
+            result = subprocess.run([sys.executable, "-I", "workers/parse_roll.py", str(path), "xlsx", "inspect"], capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["constituency"], "Maharajpur")
+            self.assertEqual(payload["ac_number"], 217)
+            self.assertEqual(payload["rows"], 2)
+            self.assertEqual(sorted(part["part_no"] for part in payload["parts"]), [3, 4])
+
+if __name__ == "__main__":
+    unittest.main()
