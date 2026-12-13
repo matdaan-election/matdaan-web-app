@@ -119,7 +119,7 @@ export function buildApp({adminOrigin,clientOrigin}){
         res.json({assisted_lookup:process.env.ASSISTED_LOOKUP_ENABLED==='true',client_name,helpline,logo_url,campaign_title,slogan,adv_banner_enabled,adv_banner_url,adv_banner_caption});
       });
       router.get('/directory/meta',async(req,res)=>{
-        const parts=await Part.find(partFilter(req.account)).select('part_no polling_station_name polling_station_address total_voters data_version').sort({part_no:1}).limit(2000).lean();
+        const parts=await Part.find(partFilter(req.account)).select('part_no polling_station_name polling_station_address total_voters data_version workbook_summary').sort({part_no:1}).limit(2000).lean();
         const assembly=await Assembly.findById(req.account.vidhan_sabha_id).select('name_en name_hi ac_number').lean();
         res.json({
           client_id:req.account._id,client_name:req.account.client_name,campaign_title:req.account.campaign_title||'',slogan:req.account.slogan||'',helpline:req.account.helpline||'',adv_banner_caption:req.account.adv_banner_caption||'',
@@ -127,7 +127,7 @@ export function buildApp({adminOrigin,clientOrigin}){
           constituency:assembly?.name_hi||assembly?.name_en||'',constituency_en:assembly?.name_en||'',ac_number:assembly?.ac_number??null,
           version:parts.reduce((sum,part)=>sum+(part.data_version||0)*100000+(part.total_voters||0),0),
           voters:parts.reduce((sum,part)=>sum+(part.total_voters||0),0),
-          parts:parts.map(part=>({part_no:part.part_no,polling_station_name:part.polling_station_name||'',polling_station_address:part.polling_station_address||'',total_voters:part.total_voters||0}))
+          parts:parts.map(part=>({workbook_summary:part.workbook_summary,part_no:part.part_no,polling_station_name:part.polling_station_name||'',polling_station_address:part.polling_station_address||'',total_voters:part.total_voters||0}))
         });
       });
       router.get('/directory',async(req,res)=>{

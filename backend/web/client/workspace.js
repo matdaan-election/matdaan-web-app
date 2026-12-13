@@ -82,6 +82,12 @@
       bar.value = part.total_voters || 0;
       bar.setAttribute('aria-label', 'Part ' + part.part_no);
       row.append(label, tag('small', part.polling_station_name || ''), bar);
+      const summary = part.workbook_summary;
+      if (summary) {
+        const labels = summaryFields.filter(([key]) => Number.isInteger(summary[key]))
+          .map(([key, label]) => label + ' ' + format.format(summary[key]));
+        if (labels.length) row.append(tag('small', 'Workbook · ' + labels.join(' · ')));
+      }
       report.append(row);
     }
     $('filter-part').value = parts.some(p => String(p.part_no) === selected) ? selected : '';
@@ -100,8 +106,17 @@
     };
   }
   $('station-query').oninput = stationList;
+  const summaryFields = [
+    ['registered', 'Registered'], ['male', 'Male'], ['female', 'Female'], ['other', 'Other'],
+    ['age_18_25', '18–25'], ['age_26_40', '26–40'], ['age_41_60', '41–60'],
+    ['age_61_plus', '61+'], ['families', 'Families']
+  ];
   $('export-summary').onclick = () => {
-    const rows = [['Part', 'Registered voters'], ...(pack?.parts || []).map(p => [Number(p.part_no), Number(p.total_voters || 0)])];
+    const rows = [['Part', 'Imported voters', ...summaryFields.map(([, label]) => 'Workbook ' + label)]];
+    for (const part of pack?.parts || []) {
+      rows.push([Number(part.part_no), Number(part.total_voters || 0),
+        ...summaryFields.map(([key]) => part.workbook_summary?.[key] ?? '')]);
+    }
     const url = URL.createObjectURL(new Blob([rows.map(row => row.join(',')).join('\r\n')], {type:'text/csv;charset=utf-8'}));
     const link = Object.assign(document.createElement('a'), {href:url, download:'matdaan-part-summary.csv'});
     link.click();

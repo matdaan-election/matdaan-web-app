@@ -107,8 +107,11 @@ $('data-file')?.addEventListener('change', async () => {
   $('accept-exclusions').value = '';
   $('excluded-label').hidden = true;
   $('data-preview').hidden = true;
-  if (!file) { $('data-preview').hidden = true; return; }
-  note('Reading file…');
+  $('data-save').disabled = true;
+  if (!file) { note(''); return; }
+  $('data-file').disabled = true;
+  $('data-progress').hidden = false;
+  note('Uploading workbook for review…');
   try {
     const body = new FormData();
     body.set('file', file);
@@ -130,14 +133,21 @@ $('data-file')?.addEventListener('change', async () => {
     note(dataRefs[0]?.value ? '' : 'Choose state and district above, then save.');
   } catch {
     $('data-preview').hidden = true;
-    note('Could not read this workbook.');
+    note('Could not read this workbook. Choose a file to retry.');
+  } finally {
+    $('data-progress').hidden = true;
+    $('data-file').disabled = false;
+    $('data-save').disabled = $('data-preview').hidden;
   }
 });
 
 $('data-form')?.addEventListener('submit', async e => {
   e.preventDefault();
   const btn = $('data-save');
+  if (btn.disabled) return;
   btn.disabled = true;
+  $('data-file').disabled = true;
+  $('data-progress').hidden = false;
   note('Saving constituency and importing voters…');
   try {
     buildDataScope();
@@ -161,11 +171,11 @@ $('data-form')?.addEventListener('submit', async e => {
     body.set('name_en', en);
     if ($('data-ac').value) body.set('ac_number', $('data-ac').value.trim());
     const saved = await window.matdaanAdmin.request('imports/workbook', body);
-    note('Saved · ' + saved.voters + ' voters · ' + saved.parts + ' parts · ' + (saved.name_hi || saved.name_en));
     $('data-form').reset();
     $('data-preview').hidden = true;
     await loadStates();
     syncAfterImport();
+    note('Saved · ' + saved.voters + ' voters · ' + saved.parts + ' parts · ' + (saved.name_hi || saved.name_en));
   } catch (error) {
     syncAfterImport();
     const reason = error?.reason;
@@ -175,6 +185,8 @@ $('data-form')?.addEventListener('submit', async e => {
       note(reason === 'state' ? 'Select a state / राज्य चुनें' : reason === 'city' ? 'Select a district / जिला चुनें' : 'Import failed. Check location, names and the Excel file.');
     }
   } finally {
+    $('data-progress').hidden = true;
+    $('data-file').disabled = false;
     btn.disabled = false;
   }
 });

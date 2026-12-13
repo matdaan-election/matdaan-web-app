@@ -102,6 +102,8 @@
               <h3>Update voter roll</h3>
               <p class="subtitle">Upload a new Excel for this constituency. Previous voters for this constituency are removed. The constituency record stays.</p>
               <label class="file-drop">New Excel / CSV<input id="roll-file" type="file" accept=".xlsx,.xls,.csv"></label>
+              <p id="roll-review" role="status"></p>
+              <label id="roll-exclusions" hidden><input id="roll-accept" type="checkbox"> Import valid rows and omit the listed exceptions</label>
               <label class="check"><input id="roll-replace-confirm" type="checkbox"> Remove previous voter data for this constituency and import this file</label>
             </div>
             <p id="locked-constituency" class="subtitle" hidden></p>
@@ -109,6 +111,7 @@
               <button type="submit" id="save-client">Save client</button>
               <button type="button" id="cancel-client" class="secondary">Cancel</button>
             </div>
+            <progress hidden id="client-progress" aria-label="Workbook upload and processing"></progress>
             <p id="client-status" role="status"></p>
           </form>
         </section>
@@ -161,6 +164,7 @@
               </div>
             </div>
             <button type="submit" id="data-save">Save constituency &amp; import voters</button>
+            <progress hidden id="data-progress" aria-label="Workbook upload and processing"></progress>
             <p id="data-status" role="status"></p>
           </form>
         </section>

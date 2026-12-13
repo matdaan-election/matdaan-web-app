@@ -317,8 +317,11 @@ $('data-file')?.addEventListener('change', async () => {
   $('accept-exclusions').value = '';
   $('excluded-label').hidden = true;
   $('data-preview').hidden = true;
-  if (!file) { $('data-preview').hidden = true; return; }
-  note('Reading file…');
+  $('data-save').disabled = true;
+  if (!file) { note(''); return; }
+  $('data-file').disabled = true;
+  $('data-progress').hidden = false;
+  note('Uploading workbook for review…');
   try {
     const body = new FormData();
     body.set('file', file);
@@ -340,14 +343,21 @@ $('data-file')?.addEventListener('change', async () => {
     note(dataRefs[0]?.value ? '' : 'Choose state and district above, then save.');
   } catch {
     $('data-preview').hidden = true;
-    note('Could not read this workbook.');
+    note('Could not read this workbook. Choose a file to retry.');
+  } finally {
+    $('data-progress').hidden = true;
+    $('data-file').disabled = false;
+    $('data-save').disabled = $('data-preview').hidden;
   }
 });
 
 $('data-form')?.addEventListener('submit', async e => {
   e.preventDefault();
   const btn = $('data-save');
+  if (btn.disabled) return;
   btn.disabled = true;
+  $('data-file').disabled = true;
+  $('data-progress').hidden = false;
   note('Saving constituency and importing voters…');
   try {
     buildDataScope();
@@ -371,11 +381,11 @@ $('data-form')?.addEventListener('submit', async e => {
     body.set('name_en', en);
     if ($('data-ac').value) body.set('ac_number', $('data-ac').value.trim());
     const saved = await window.matdaanAdmin.request('imports/workbook', body);
-    note('Saved · ' + saved.voters + ' voters · ' + saved.parts + ' parts · ' + (saved.name_hi || saved.name_en));
     $('data-form').reset();
     $('data-preview').hidden = true;
     await loadStates();
     syncAfterImport();
+    note('Saved · ' + saved.voters + ' voters · ' + saved.parts + ' parts · ' + (saved.name_hi || saved.name_en));
   } catch (error) {
     syncAfterImport();
     const reason = error?.reason;
@@ -385,6 +395,8 @@ $('data-form')?.addEventListener('submit', async e => {
       note(reason === 'state' ? 'Select a state / राज्य चुनें' : reason === 'city' ? 'Select a district / जिला चुनें' : 'Import failed. Check location, names and the Excel file.');
     }
   } finally {
+    $('data-progress').hidden = true;
+    $('data-file').disabled = false;
     btn.disabled = false;
   }
 });
@@ -527,6 +539,9 @@ function openEditor(mode, client) {
   $('client-form').reset();
   $('banner-preview').hidden = true;
   $('roll-file').value = '';
+  $('roll-review').textContent = '';
+  $('roll-exclusions').hidden = true;
+  $('roll-accept').checked = false;
   $('credential-tools').hidden = mode !== 'edit';
   $('roll-replace').hidden = mode !== 'edit';
   $('client-password').readOnly = mode !== 'edit';
@@ -593,14 +608,51 @@ $('banner-file').onchange = () => {
   img.hidden = false;
 };
 
+let reviewedRoll;
+$('roll-file').onchange = async () => {
+  const input = $('roll-file');
+  const file = input.files[0];
+  reviewedRoll = null;
+  $('roll-review').textContent = '';
+  $('roll-exclusions').hidden = true;
+  $('roll-accept').checked = false;
+  $('roll-replace-confirm').checked = false;
+  if (!file) return;
+  input.disabled = $('save-client').disabled = true;
+  $('client-progress').hidden = false;
+  $('roll-review').textContent = 'Uploading workbook for review…';
+  try {
+    const body = new FormData();
+    body.set('file', file);
+    const summary = await request('imports/inspect', body);
+    if (input.files[0] !== file) return;
+    reviewedRoll = {file, excluded: summary.excluded};
+    $('roll-review').textContent = summary.rows + ' valid voters · ' + summary.parts.length + ' parts' +
+      (summary.excluded ? ' · ' + summary.excluded + ' excluded. Excel rows: ' + summary.example_rows.join(', ') : '');
+    $('roll-exclusions').hidden = !summary.excluded;
+  } catch {
+    $('roll-review').textContent = 'Could not review workbook. Choose the file again.';
+  } finally {
+    $('client-progress').hidden = true;
+    input.disabled = $('save-client').disabled = false;
+  }
+};
+
 $('client-form').onsubmit = async e => {
   e.preventDefault();
   const save = $('save-client');
+  if (save.disabled) return;
   save.disabled = true;
+  const file = $('roll-file').files[0];
+  $('roll-file').disabled = true;
   note('Saving…');
   try {
     const mode = editor.dataset.mode || 'add';
-    if (mode === 'edit' && $('roll-file').files[0] && !$('roll-replace-confirm').checked) {
+    if (mode === 'edit' && file && (reviewedRoll?.file !== file || (reviewedRoll.excluded && !$('roll-accept').checked))) {
+      note('Review the workbook and accept any listed exclusions before replacing the roll.');
+      return;
+    }
+    if (mode === 'edit' && file && !$('roll-replace-confirm').checked) {
       note('Tick “Remove previous voter data” before importing a new roll.');
       return;
     }
@@ -631,7 +683,10 @@ $('client-form').onsubmit = async e => {
     if ($('banner-file').files[0]) await uploadBanner(clientId, $('banner-file').files[0]);
     if (mode === 'edit' && $('roll-file').files[0]) {
       const roll = new FormData();
-      roll.set('file', $('roll-file').files[0]);
+      $('client-progress').hidden = false;
+      note('Uploading workbook and replacing voters…');
+      roll.set('file', file);
+      if (reviewedRoll.excluded) roll.set('accepted_exclusions', String(reviewedRoll.excluded));
       roll.set('constituency_id', parent);
       roll.set('replace_roll', '1');
       const imported = await request('imports/workbook', roll);
@@ -642,12 +697,20 @@ $('client-form').onsubmit = async e => {
       $('result-key').textContent = 'Key: ' + (result.key || payload.subscription_key);
       $('result-password').textContent = result.password ? 'Password: ' + result.password : '';
     }
-    editor.hidden = true;
-    note('');
+    editor.hidden = !file;
+    if (file) {
+      $('roll-file').value = '';
+      $('roll-exclusions').hidden = true;
+      $('roll-replace-confirm').checked = false;
+      $('roll-review').textContent = '';
+      reviewedRoll = null;
+    } else note('');
     await loadClients();
   } catch (error) {
     note('Request failed. Check the form and try again.');
   } finally {
+    $('client-progress').hidden = true;
+    $('roll-file').disabled = false;
     save.disabled = false;
   }
 };
