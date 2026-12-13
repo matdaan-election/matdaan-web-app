@@ -102,6 +102,7 @@ function partLine(saved) {
   return parts.length + ' polling parts';
 }
 function showGate(text) {
+  document.dispatchEvent(new Event('matdaan-close'));
   document.body.classList.remove('portal-active');
   $('app').hidden = true;
   $('gate').hidden = false;
@@ -167,6 +168,7 @@ function showDirectory(saved) {
   fillAgeFilter();
   $('offline-note').textContent = navigator.onLine ? 'डेटा इस डिवाइस पर सहेजा गया है · offline उपलब्ध' : 'ऑफ़लाइन मोड · सहेजी गई सूची';
   message('');
+  document.dispatchEvent(new Event('matdaan-directory'));
   runSearch();
 }
 async function dataUrl(blob) {
@@ -208,11 +210,14 @@ function watchSession() {
 }
 function rowMatchesQuery(row, query) {
   if (!query) return true;
+  const pair = /^(\d+)\s*[:·/]\s*(\d+)$/.exec(query) || /^(\d+)\s+(\d+)$/.exec(query);
+  if (pair) return Number(row.part_no) === Number(pair[1]) && Number(row.sr_no) === Number(pair[2]);
   const blob = [row.name_hi, row.name_en, row.epic_no, row.house_no, row.sr_no, row.relation_name_hi, row.relation_name_en, row.relation_type].map(norm).join(' ');
   return blob.includes(query);
 }
 function activeFilters() {
   return {
+    part: $('filter-part').value,
     section: $('filter-section').value,
     gender: genderFilter,
     ageGroup: $('filter-age').value,
@@ -223,6 +228,7 @@ function runSearch() {
   const query = norm($('query').value);
   const filters = activeFilters();
   matches = records.filter(row => {
+    if (filters.part && String(row.part_no) !== filters.part) return false;
     if (filters.section && row.section !== filters.section) return false;
     if (filters.gender === 'male' && !isMale(row)) return false;
     if (filters.gender === 'female' && !isFemale(row)) return false;
@@ -291,7 +297,7 @@ function voterCard(row) {
 }
 function familyMembers(row) {
   if (!row.house_no) return [];
-  return records.filter(other => other.house_no === row.house_no && String(other.id || other.sr_no) !== String(row.id || row.sr_no)).sort((a, b) => (a.sr_no ?? 0) - (b.sr_no ?? 0));
+  return records.filter(other => String(other.part_no) === String(row.part_no) && other.house_no === row.house_no && String(other.id || other.sr_no) !== String(row.id || row.sr_no)).sort((a, b) => (a.sr_no ?? 0) - (b.sr_no ?? 0));
 }
 function detailRow(label, value) {
   if (!value) return null;
@@ -331,7 +337,7 @@ function openDetail(row) {
     const block = document.createElement('div');
     block.className = 'family-block';
     const title = document.createElement('h3');
-    title.innerHTML = 'परिवार के सदस्य / Family Members (मकान सं. ' + row.house_no + ') <span class="family-count">' + family.length + '</span>';
+    title.textContent = 'एक ही मकान / Same house · ' + row.house_no + ' (' + family.length + ')';
     block.append(title);
     for (const member of family) {
       const line = document.createElement('div');
@@ -364,7 +370,10 @@ function slipFooter() {
 function slipHtml(row) {
   const wrap = document.createElement('div');
   wrap.className = 'slip-sheet';
-  wrap.innerHTML = '<div class="slip-sheet__hero">आपका मत, आपका अधिकार</div><div class="slip-sheet__title">मतदाता सूचना पर्ची | VOTER INFORMATION SLIP</div><div class="slip-sheet__bar"><span>विधानसभा: ' + constituencyLine(pack || {}) + '</span><span>भाग सं.: ' + (row.part_no || '—') + '</span></div><div class="slip-sheet__body"></div><div class="slip-sheet__station"></div><div class="slip-sheet__foot"></div>';
+  wrap.innerHTML = '<div class="slip-sheet__hero">आपका मत, आपका अधिकार</div><div class="slip-sheet__title">मतदाता सूचना पर्ची | VOTER INFORMATION SLIP</div><div class="slip-sheet__bar"><span></span><span></span></div><div class="slip-sheet__body"></div><div class="slip-sheet__station"></div><div class="slip-sheet__foot"></div>';
+  const [areaLabel, partLabel] = wrap.querySelectorAll('.slip-sheet__bar span');
+  areaLabel.textContent = 'विधानसभा: ' + constituencyLine(pack || {});
+  partLabel.textContent = 'भाग सं.: ' + (row.part_no || '—');
   wrap.querySelector('.slip-sheet__foot').textContent = slipFooter();
   const body = wrap.querySelector('.slip-sheet__body');
   for (const [label, value] of [
@@ -379,7 +388,11 @@ function slipHtml(row) {
     if (!value) continue;
     const line = document.createElement('div');
     line.className = 'slip-sheet__row';
-    line.innerHTML = '<span>' + label + '</span><strong>' + value + '</strong>';
+    const caption = document.createElement('span');
+    caption.textContent = label;
+    const content = document.createElement('strong');
+    content.textContent = value;
+    line.append(caption, content);
     body.append(line);
   }
   wrap.querySelector('.slip-sheet__station').textContent = 'मतदान केंद्र: ' + [row.polling_station_name, row.polling_station_address].filter(Boolean).join(', ');
@@ -508,6 +521,7 @@ function whatsappNumber() {
   return digits.length === 10 ? '91' + digits : '';
 }
 $('query').addEventListener('input', () => runSearch());
+$('filter-part').onchange = runSearch;
 $('filter-section').onchange = runSearch;
 $('filter-age').onchange = runSearch;
 $('filter-sort').onchange = runSearch;
@@ -521,6 +535,7 @@ for (const button of $('gender-toggle').querySelectorAll('button')) {
 }
 $('reset-filters').onclick = () => {
   $('query').value = '';
+  $('filter-part').value = '';
   $('filter-section').value = '';
   $('filter-age').value = '';
   $('filter-sort').value = 'sr';

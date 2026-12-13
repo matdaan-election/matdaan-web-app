@@ -4,13 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#1e3a8a">
+  <meta name="theme-color" content="#064e46">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Matdaan">
   <title>मतदाता खोज पोर्टल · Matdaan</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/assets/matdaan.css">
+  <link rel="stylesheet" href="/client/workspace.css">
   <script defer src="/client/app.js"></script>
+  <script defer src="/client/workspace.js"></script>
 </head>
 <body class="client-page">
   <header id="site-header">
@@ -42,28 +44,34 @@
     </form>
 
     <div id="app" hidden>
-      <section class="banner-zone" aria-label="Campaign banner">
-        <img id="banner" class="banner-image" alt="" hidden>
-        <div id="banner-fallback" class="banner-fallback">
-          <div class="banner-fallback__left">
-            <span class="banner-tag">जनजागरूकता संदेश</span>
-            <strong id="banner-headline">आपका मत, आपका अधिकार</strong>
-            <p id="banner-subline">लोकतंत्र के महापर्व में अवश्य मतदान करें</p>
-          </div>
-          <div class="banner-fallback__right">
-            <strong>मतदान तिथि: शीघ्र घोषित / 2027</strong>
-            <p>प्रातः 7:00 बजे से सायं 6:00 बजे तक</p>
-            <p id="banner-helpline" class="banner-helpline" hidden></p>
-          </div>
+      <nav id="workspace-nav" aria-label="Workspace navigation"></nav>
+      <div id="workspace-toolbar"><div><small>MATDAAN / मतदाता</small><h2 id="page-title" tabindex="-1">Dashboard</h2></div><button id="quick-settings" type="button">Settings / सेटिंग्स</button></div>
+      <section id="view-home" data-view="home">
+        <div class="banner-zone">
+          <div id="banner-fallback" class="workspace-hero">
+            <div><span class="workspace-label">Constituency / विधानसभा</span>
+            <h3 id="hero-name"></h3><p id="hero-area"></p>
+            <p><strong id="banner-headline"></strong> <span id="banner-subline"></span></p>
+            <p id="banner-helpline" hidden></p></div><span class="hero-mark" aria-hidden="true">✓</span>
+          </div><img id="banner" class="banner-image" alt="Client banner" hidden>
         </div>
+        <button class="workspace-search" data-go="search"><span aria-hidden="true">⌕</span><strong>Search voters / मतदाता खोजें</strong><span aria-hidden="true">→</span></button>
+        <div class="workspace-shortcuts"><button data-go="lists">Polling parts / मतदान भाग <b>↗</b></button><button data-go="report">Report / रिपोर्ट <b>↗</b></button></div>
+        <div class="metric-grid"><article><span>Registered voters / मतदाता</span><strong id="dash-total">—</strong></article><article><span>Assigned parts / आवंटित भाग</span><strong id="dash-parts">—</strong></article></div>
       </section>
-
+      <section id="view-lists" data-view="lists" hidden><label class="station-search">Find a polling part / भाग खोजें<input id="station-query" type="search" placeholder="Part number or station name"></label><div id="station-list"></div></section>
+      <section id="view-report" data-view="report" hidden><div class="report-switch" aria-label="Report sections"><button data-report="overview" aria-pressed="true">Overview / सारांश</button><button data-report="insights" aria-pressed="false">Insights / विवरण</button><button data-report="exports" aria-pressed="false">Exports / निर्यात</button></div>
+      <div id="report-overview"><div class="report-head"><h3>Part-wise summary / भागवार सारांश</h3></div><div id="report-list"></div></div>
+      <div id="report-insights" class="report-box" hidden><h3>Polling station details / केंद्र विवरण</h3><div id="address-coverage"></div></div>
+      <div id="report-exports" class="report-box" hidden><h3>Part-wise voter counts / भागवार मतदाता संख्या</h3><p>One row per polling part / प्रत्येक भाग की एक पंक्ति</p><button id="export-summary" type="button">Download CSV ↓</button></div></section>
+      <section id="view-search" data-view="search" hidden>
       <section class="search-panel card">
         <div class="search-bar">
           <span class="search-icon" aria-hidden="true">⌕</span>
           <input id="query" type="search" autocomplete="off" placeholder="नाम, पिता/पति, EPIC, मकान सं., क्र.सं. से खोजें | Search by name, EPIC, house, serial">
         </div>
         <div class="filter-grid">
+          <label class="filter-field">भाग / Part<select id="filter-part"><option value="">All parts / सभी भाग</option></select></label>
           <label class="filter-field">अनुभाग / Section
             <select id="filter-section"><option value="">सभी अनुभाग (All Sections)</option></select>
           </label>
@@ -97,11 +105,13 @@
 
       <div id="results" class="voter-grid"></div>
       <button id="more" class="load-more secondary" type="button" hidden>और देखें / Load more</button>
+      </section>
       <p id="sync" role="status" class="sync-status"></p>
     </div>
     <p id="status" role="status"></p>
   </main>
 
+  <dialog id="settings-dialog" class="portal-dialog"><div class="dialog-head"><h2>Quick settings / सेटिंग्स</h2><button type="button" data-close aria-label="Close">×</button></div><div class="dialog-body settings-body"><label>Navigation language / नेविगेशन भाषा<select id="nav-language"><option value="en">English</option><option value="hi">हिन्दी</option></select></label><label>Appearance / थीम<select id="appearance"><option value="system">System / सिस्टम</option><option value="light">Light / हल्का</option><option value="dark">Dark / गहरा</option></select></label><button type="button" id="settings-sync">Refresh directory / सूची अपडेट करें</button></div></dialog>
   <dialog id="detail-dialog" class="portal-dialog detail-dialog">
     <div class="dialog-head">
       <div>

@@ -39,7 +39,7 @@ export function buildApp({adminOrigin,clientOrigin}){
   app.disable('x-powered-by');
   app.use(helmet({referrerPolicy:{policy:'no-referrer'}}));
   app.use((req,res,next)=>{res.set('Cache-Control','no-store');next();});
-  for(const [route,file] of [['/','client/index.html'],['/admin','admin/index.html'],['/admin/manage.js','admin/manage.js'],['/admin/clients.js','admin/clients.js'],['/admin/constituency.js','admin/data.js'],['/assets/access.js','access.js'],['/assets/matdaan.css','matdaan.css'],['/client/app.js','client/app.js'],['/sw.js','sw.js'],['/manifest.webmanifest','manifest.webmanifest']]){
+  for(const [route,file] of [['/','client/index.html'],['/admin','admin/index.html'],['/admin/manage.js','admin/manage.js'],['/admin/clients.js','admin/clients.js'],['/admin/constituency.js','admin/data.js'],['/assets/access.js','access.js'],['/assets/matdaan.css','matdaan.css'],['/client/app.js','client/app.js'],['/client/workspace.js','client/workspace.js'],['/client/workspace.css','client/workspace.css'],['/sw.js','sw.js'],['/manifest.webmanifest','manifest.webmanifest']]){
     app.get(route,(_req,res)=>res.sendFile(fileURLToPath(new URL('../web/'+file,import.meta.url))));
   }
   app.get('/health/live',(_req,res)=>res.json({live:true}));

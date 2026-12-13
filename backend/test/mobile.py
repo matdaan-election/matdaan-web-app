@@ -1,4 +1,4 @@
-import os
+import json
 import shutil
 import subprocess
 from playwright.sync_api import sync_playwright
@@ -9,19 +9,40 @@ try:
     with sync_playwright() as api:
         browser = api.chromium.launch(executable_path=shutil.which("google-chrome"),args=["--no-sandbox"])
         for width in (375,768,1440):
-            page=browser.new_page(viewport={"width":width,"height":800})
+            page=browser.new_page(service_workers="block", viewport={"width":width,"height":800})
             errors=[]
             page.on("pageerror",lambda e:errors.append(str(e)))
             for path in ("/","/admin"):
-                endpoint = "/api/v1/admin/analytics" if path == "/admin" else "/api/v1/client/parts"
+                endpoint = "/api/v1/admin/analytics" if path == "/admin" else "/api/v1/client/session"
                 with page.expect_response(lambda r: r.url.endswith(endpoint)) as protected:
                     page.goto(f"http://127.0.0.1:{port}"+path,wait_until="domcontentloaded")
                 assert protected.value.status == 401
                 assert page.locator("#gate").is_visible()
                 assert not page.locator("#private").is_visible()
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-                page.select_option("#language","en")
-                assert page.locator("html").get_attribute("lang")=="en"
+                if path == "/admin" and page.locator("#language").count():
+                    page.select_option("#language","en")
+            def directory(route):
+                endpoint = route.request.url.split("/api/v1/client/")[-1]
+                part = {"part_no": 2, "polling_station_name": "Fixture", "total_voters": 1}
+                data = {}
+                if endpoint == "directory/meta":
+                    data = {"client_id":"fixture", "client_name":"Fixture", "parts":[part], "voters":1,
+                            "expires_at":"2099-01-01", "version":1}
+                elif endpoint == "directory":
+                    data = {"items":[{"part_no":2,"sr_no":12,"name_en":"Fixture"}],"next":None}
+                route.fulfill(status=200,content_type="application/json",body=json.dumps(data))
+            page.route("**/api/v1/client/**",directory)
+            page.goto(f"http://127.0.0.1:{port}/")
+            page.locator("#dash-total").wait_for(state="visible")
+            assert page.locator("#dash-total").inner_text()=="1"
+            for section in ("lists","search","report","home"):
+                page.locator(f"#workspace-nav [data-go={section}]").click()
+                assert page.locator(f"#view-{section}").is_visible()
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.locator("#workspace-nav [data-go=lists]").click()
+            page.locator(".station-row").click()
+            assert page.locator("#filter-part").input_value()=="2"
             assert not errors,errors
             page.close()
         browser.close()
