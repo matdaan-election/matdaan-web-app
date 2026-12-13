@@ -227,6 +227,8 @@ function activeFilters() {
 function runSearch() {
   const query = norm($('query').value);
   const filters = activeFilters();
+  const count = [filters.part, filters.section, filters.gender, filters.ageGroup, filters.sort !== 'sr'].filter(Boolean).length;
+  $('filter-count').textContent = count ? String(count) : '';
   matches = records.filter(row => {
     if (filters.part && String(row.part_no) !== filters.part) return false;
     if (filters.section && row.section !== filters.section) return false;
@@ -250,6 +252,12 @@ function reveal() {
   for (const row of slice) $('results').append(voterCard(row));
   shown += slice.length;
   $('more').hidden = shown >= matches.length;
+}
+function actionIcon(name) {
+  const icon = document.createElement('i');
+  icon.className = 'fa-solid fa-' + name;
+  icon.setAttribute('aria-hidden','true');
+  return icon;
 }
 function voterCard(row) {
   const card = document.createElement('article');
@@ -278,30 +286,38 @@ function voterCard(row) {
   }
   const meta = document.createElement('p');
   meta.className = 'voter-card__meta';
-  meta.textContent = [relationLine(row), row.house_no ? 'मकान सं.: ' + row.house_no : '', row.section ? 'अनुभाग: ' + row.section : ''].filter(Boolean).join('  ');
+  const relative = document.createElement('div');
+  relative.className = 'relative-name';
+  relative.textContent = relationLine(row);
+  if (relative.textContent) relative.prepend(actionIcon('user-group'));
+  relative.hidden = !relative.textContent;
+  meta.textContent = [row.house_no ? 'मकान सं.: ' + row.house_no : '', row.section ? 'अनुभाग: ' + row.section : ''].filter(Boolean).join('  ');
   const actions = document.createElement('div');
   actions.className = 'voter-card__actions';
   const details = document.createElement('button');
   details.type = 'button';
   details.className = 'secondary';
   details.textContent = 'विवरण / Details';
+  details.prepend(actionIcon('address-card'));
   details.onclick = () => openDetail(row);
   const slip = document.createElement('button');
   slip.type = 'button';
   slip.className = 'green';
   slip.textContent = 'मतदाता पर्ची / Slip';
+  slip.prepend(actionIcon('ticket'));
   slip.onclick = () => openSlip(row);
   actions.append(details, slip);
-  card.append(top, name, meta, actions);
+  card.append(top, name, relative, meta, actions);
   return card;
 }
 function familyMembers(row) {
   if (!row.house_no) return [];
   return records.filter(other => String(other.part_no) === String(row.part_no) && other.house_no === row.house_no && String(other.id || other.sr_no) !== String(row.id || row.sr_no)).sort((a, b) => (a.sr_no ?? 0) - (b.sr_no ?? 0));
 }
-function detailRow(label, value) {
+function detailRow(label, value, className = '') {
   if (!value) return null;
   const tr = document.createElement('tr');
+  tr.className = className;
   const th = document.createElement('th');
   th.textContent = label;
   const td = document.createElement('td');
@@ -317,12 +333,17 @@ function openDetail(row) {
   const body = document.createElement('tbody');
   for (const item of [
     detailRow('मतदाता नाम / Voter Name', [row.name_hi, row.name_en].filter(Boolean).join(' / ')),
-    detailRow(row.relation_type || 'संबंधी', [row.relation_name_hi, row.relation_name_en].filter(Boolean).join(' / ')),
+    detailRow(row.relation_type || 'Relative / संबंधी', [row.relation_name_hi, row.relation_name_en].filter(Boolean).join(' / '), 'relative-row'),
     detailRow('EPIC', row.epic_no),
     detailRow('क्र.सं. / पृष्ठ', '#' + row.sr_no + (row.page_no ? ' / पृष्ठ ' + row.page_no : '')),
     detailRow('आयु / लिंग', [row.age ? row.age + ' वर्ष' : '', genderLabel(row)].filter(Boolean).join(' / ')),
     detailRow('मकान संख्या', row.house_no),
     detailRow('अनुभाग', row.section),
+    detailRow('Ward / वार्ड', row.ward),
+    detailRow('Prabhag / प्रभाग', row.prabhag),
+    detailRow('Gat / गट', row.gat),
+    detailRow('Village / गाँव', row.village),
+    detailRow('Colony / कॉलोनी', row.colony),
     detailRow('विधानसभा', constituencyLine(pack || {})),
     detailRow('भाग संख्या', row.part_no ? String(row.part_no) : ''),
     detailRow('मतदान केंद्र', [row.polling_station_name, row.polling_station_address].filter(Boolean).join(', ')),
@@ -387,7 +408,7 @@ function slipHtml(row) {
   ]) {
     if (!value) continue;
     const line = document.createElement('div');
-    line.className = 'slip-sheet__row';
+    line.className = label === (row.relation_type || 'संबंधी') ? 'slip-sheet__row relative-row' : 'slip-sheet__row';
     const caption = document.createElement('span');
     caption.textContent = label;
     const content = document.createElement('strong');
@@ -433,14 +454,15 @@ function slipBlob() {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, width, height);
     const gradient = ctx.createLinearGradient(0, 0, width, 0);
-    gradient.addColorStop(0, '#ea580c');
-    gradient.addColorStop(1, '#1e3a8a');
+    gradient.addColorStop(0, '#f7e7d1');
+    gradient.addColorStop(1, '#efd6c2');
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, width, 72);
     ctx.fillStyle = '#ffffff';
     ctx.font = '700 26px ' + font;
+    ctx.fillStyle = '#573927';
     ctx.fillText('आपका मत, आपका अधिकार', 24, 46);
-    ctx.fillStyle = '#172554';
+    ctx.fillStyle = '#704b37';
     ctx.fillRect(0, 72, width, 42);
     ctx.fillStyle = '#ffffff';
     ctx.font = '700 16px ' + font;
@@ -457,6 +479,10 @@ function slipBlob() {
     ctx.textAlign = 'left';
     let y = 196;
     for (const [label, value] of lines) {
+      if (label === (row.relation_type || 'संबंधी')) {
+        ctx.fillStyle = '#fff0d7';
+        ctx.fillRect(12,y-23,width-24,32);
+      }
       ctx.fillStyle = '#64748b';
       ctx.font = '600 14px ' + font;
       ctx.fillText(label, 24, y);
@@ -466,14 +492,14 @@ function slipBlob() {
       y += 36;
     }
     const boxY = y + 8;
-    ctx.strokeStyle = '#86efac';
+    ctx.strokeStyle = '#c9ac81';
     ctx.lineWidth = 3;
     ctx.strokeRect(20, boxY, width - 40, stationHeight);
     ctx.fillStyle = '#0f172a';
     ctx.font = '13px ' + font;
     stationLines.forEach((line, index) => ctx.fillText(line, 36, boxY + 28 + index * 20));
     const footY = boxY + stationHeight + 16;
-    ctx.fillStyle = '#172554';
+    ctx.fillStyle = '#704b37';
     ctx.fillRect(0, footY, width, 52);
     ctx.fillStyle = '#ffffff';
     ctx.font = '700 15px ' + font;
@@ -520,6 +546,11 @@ function whatsappNumber() {
   const digits = String($('slip-phone').value || '').replace(/\D/g, '');
   return digits.length === 10 ? '91' + digits : '';
 }
+$('filter-toggle').onclick = () => {
+  const panel = $('filter-panel');
+  panel.hidden = !panel.hidden;
+  $('filter-toggle').setAttribute('aria-expanded', String(!panel.hidden));
+};
 $('query').addEventListener('input', () => runSearch());
 $('filter-part').onchange = runSearch;
 $('filter-section').onchange = runSearch;

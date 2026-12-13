@@ -103,17 +103,25 @@ $('data-name-hi')?.addEventListener('input', syncEnglish);
 
 $('data-file')?.addEventListener('change', async () => {
   const file = $('data-file').files[0];
+  $('accept-exclusions').checked = false;
+  $('accept-exclusions').value = '';
+  $('excluded-label').hidden = true;
+  $('data-preview').hidden = true;
   if (!file) { $('data-preview').hidden = true; return; }
   note('Reading file…');
   try {
     const body = new FormData();
     body.set('file', file);
     const summary = await window.matdaanAdmin.request('imports/inspect', body);
+    if ($('data-file').files[0] !== file) return;
+    $('excluded-label').hidden = !summary.excluded;
+    $('accept-exclusions').value = String(summary.excluded || 0);
     if (summary.constituency && !$('data-name-hi').value) $('data-name-hi').value = summary.constituency;
     if (summary.ac_number && !$('data-ac').value) $('data-ac').value = summary.ac_number;
     syncEnglish();
     $('data-preview-text').textContent = [
-      summary.rows + ' voters',
+      summary.rows + ' valid voters',
+      summary.excluded ? summary.excluded + ' excluded (' + Object.entries(summary.issues).map(([k,v])=>v+' '+k).join(', ')+'). Example Excel rows: '+summary.example_rows.join(', ') : '',
       (summary.parts?.length || 0) + ' parts',
       summary.state,
       summary.existing_id ? 'Will update existing records' : 'New import'
@@ -143,6 +151,10 @@ $('data-form')?.addEventListener('submit', async e => {
     if (!hi || !file) throw Object.assign(new Error('form'), {reason: 'form'});
     const body = new FormData();
     body.set('file', file);
+    if (!$('excluded-label').hidden && !$('accept-exclusions').checked) {
+      note('Review the excluded rows before importing.');return;
+    }
+    if ($('accept-exclusions').checked) body.set('accepted_exclusions', $('accept-exclusions').value);
     body.set('city_id', city);
     body.set('constituency_name', hi);
     body.set('name_hi', hi);

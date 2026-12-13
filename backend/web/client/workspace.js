@@ -1,9 +1,9 @@
 (() => {
   const screens = {
-    home: ['Dashboard', 'डैशबोर्ड', '▦'],
-    search: ['Search', 'खोज', '⌕'],
-    lists: ['Lists', 'सूचियाँ', '☷'],
-    report: ['Report', 'रिपोर्ट', '▥']
+    home: ['Dashboard', 'डैशबोर्ड', 'table-columns'],
+    search: ['Search', 'खोज', 'magnifying-glass'],
+    lists: ['Lists', 'सूचियाँ', 'list'],
+    report: ['Report', 'रिपोर्ट', 'chart-column']
   };
   let screen = 'home';
   const format = new Intl.NumberFormat('en-IN');
@@ -27,7 +27,8 @@
     button.type = 'button';
     button.dataset.go = key;
     button.setAttribute('aria-label', name + ' / ' + hindi);
-    const icon = tag('span', symbol);
+    const icon = tag('i', '');
+    icon.className = 'fa-solid fa-' + symbol;
     icon.setAttribute('aria-hidden', 'true');
     button.append(icon, tag('strong', name));
     $('workspace-nav').append(button);
@@ -123,7 +124,7 @@
     const setting = $('appearance').value;
     document.body.classList.toggle('night', setting === 'dark' || (setting === 'system' && scheme.matches));
   }
-  try { $('appearance').value = localStorage.getItem('matdaan-appearance') || 'system'; } catch {}
+  try { $('appearance').value = localStorage.getItem('matdaan-appearance') || 'light'; } catch {}
   $('appearance').onchange = () => {
     try { localStorage.setItem('matdaan-appearance', $('appearance').value); } catch {}
     applyTheme();

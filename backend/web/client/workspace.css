@@ -75,3 +75,51 @@ body.client-page.portal-active #site-header {background:#103e36;border-bottom:2p
 .report-switch button[aria-pressed=true] {background:#086957;color:white;border-radius:10px}
 .report-box {border:1px solid var(--line);background:var(--paper);padding:22px;border-radius:16px;color:var(--ink)}
 .report-box h3 {margin-top:0}.client-page .gate-icon {background:linear-gradient(135deg,#124c42,#14967d)}
+
+/* Warm parchment surfaces and earthen accents for the client workspace. */
+body.client-page:not(.night) {
+  color-scheme:light;--paper:#fffdf8;--wash:#fbf6ec;--ink:#40342e;--muted:#716052;
+  --line:#e3d6c6;--navy:#85503b;--dark:#613f32;--orange:#d8ac76;--green:#647551;
+}
+body.client-page:not(.night) #site-header {background:#fffaf0;color:var(--ink);border-bottom:1px solid var(--line);box-shadow:none}
+body.client-page.portal-active:not(.night) #site-header h1,body.client-page.portal-active:not(.night) #portal-sub {color:var(--ink)}
+.client-page:not(.night) .header-btn.logout,.client-page:not(.night) .worker-badge {color:#63452f;background:#f4e9d9;border-color:#dfcbb2}
+.client-page #view-home:not([hidden]) {display:flex;flex-direction:column;gap:16px}
+#view-home .banner-zone,#view-home .metric-grid {margin:0}
+.client-page:not(.night) .workspace-hero {background:linear-gradient(105deg,#f4e4d2,#f6ecd9 68%,#ecedda);color:#4c3a2d}
+.client-page:not(.night) .workspace-hero p,.client-page:not(.night) .workspace-label {color:#72563e}
+.client-page:not(.night) .hero-mark {color:#aa7448;border-color:#d6bd96;background:#fff7e9}
+.home-actions {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.home-actions button,#filter-toggle {display:flex;align-items:center;gap:10px;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:14px;margin:0;padding:15px}
+.home-actions button {text-align:left}.home-actions button i:last-child {margin-left:auto}
+.client-page:not(.night) .home-actions i,.client-page:not(.night) .search-bar i {color:#89573d}
+.client-page:not(.night) #workspace-nav button[aria-current],.client-page:not(.night) .report-switch button[aria-pressed=true] {background:#f2e2cf;color:#62402b}
+.client-page:not(.night) .gate-icon {background:#f4e3cc;color:#85503b}
+.search-tools {display:flex;align-items:stretch;gap:10px}.search-tools .search-bar {flex:1;min-width:0;margin:0}
+.search-tools input {width:100%;min-width:0}.search-tools button {white-space:nowrap}
+#filter-panel {margin-top:14px;padding:12px;border-radius:12px;background:var(--wash)}#filter-panel[hidden]{display:none}
+#filter-count:not(:empty) {border-radius:1em;background:#85503b;color:white;padding:1px 7px}
+.client-page .voter-card {position:relative;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:18px;border-top:3px solid #d7bda0;padding:18px;box-shadow:0 3px 12px #58342109;overflow-wrap:anywhere}
+.client-page .voter-card__name {font-size:1.24rem;line-height:1.45;color:var(--ink)}.client-page .voter-card__meta,.client-page .voter-card__epic {color:var(--muted)}
+.relative-name,.client-page .relative-row {background:#fff1d9;color:#593c22;font-weight:750}
+.relative-name {padding:8px 12px;border-inline-start:3px solid #c6995e;border-radius:6px;margin:8px 0}
+.client-page .portal-dialog {border:1px solid var(--line);border-radius:20px;background:var(--paper);color:var(--ink)}
+.client-page .dialog-head,.client-page .slip-head {background:#f6e8d6;color:#503c2d;border-bottom:1px solid #dfcdb8}
+.client-page .dialog-head h2,.client-page .dialog-head p,.client-page .dialog-close {color:#503c2d}
+.client-page .detail-table {border-spacing:0 3px}.client-page .detail-table .relative-row>* {background:#fff1d9;color:#593c22;font-weight:750}
+.client-page .slip-sheet {border:1px solid #dfcab4;border-radius:12px;background:#fffdf8;color:#45372e}
+.client-page .slip-sheet__hero {background:#f5e4ce;color:#563b2b}
+.client-page .slip-sheet__title,.client-page .slip-sheet__foot {background:#704b37;color:#fffaf0}
+.client-page .slip-sheet__station {background:#f1f2e5;border-color:#c6c4a7;color:#424c34}
+.client-page .slip-sheet__row.relative-row strong {color:#593c22}
+@media(max-width:640px){.home-actions{grid-template-columns:1fr}.search-tools{flex-wrap:wrap}.search-tools .search-bar{flex-basis:100%}#filter-toggle{padding:8px 12px;margin-left:auto}}
+
+.client-page .voter-card__actions button {display:inline-flex;gap:8px;align-items:center;justify-content:center}
+.client-page:not(.night) .voter-card__actions .secondary {color:#654834;background:#f5ecde;border-color:#dfcdb7}
+.client-page:not(.night) .voter-card__actions .green,.client-page:not(.night) #detail-slip {color:white;background:#73543e;border-color:#73543e}
+.relative-name i {margin-inline-end:8px}
+.client-page:not(.night) .slip-body,.client-page:not(.night) .dialog-body {background:#fffcf6}
+.client-page .slip-sheet__row {gap:12px;padding-block:8px;border-bottom:1px dashed #ddd0be}
+.client-page .slip-sheet__row.relative-row {border-radius:6px;padding-inline:9px}
+.client-page:not(.night) .voter-card__badge {background:#eef0e1;color:#4b5b38}
+@media print {.client-page .relative-row {print-color-adjust:exact;-webkit-print-color-adjust:exact}}

@@ -55,5 +55,30 @@ class RollTest(unittest.TestCase):
             self.assertEqual(payload["rows"], 2)
             self.assertEqual(sorted(part["part_no"] for part in payload["parts"]), [3, 4])
 
+    def test_app_ready_partition_and_exclusion_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "upload"
+            book = Workbook()
+            sheet = book.active
+            sheet.title = "Voter_List"
+            sheet.append(["भाग सं. (Part No)", "क्र.सं. (Serial No)", "नाम (Voter Name Hindi)",
+                          "नाम (Voter Name English)", "संबंधी का नाम (Relative Name Hindi)",
+                          "संबंधी का नाम (Relative Name English)", "वार्ड (Ward)", "समर्थन स्थिति (Support Status)"])
+            sheet.append([5, 1, "परीक्षण", "Test", "संबंधी", "Relative", "2", "excluded"])
+            sheet.append([6, 1, "अन्य"])
+            sheet.append([5, 1, "दूसरा"])
+            sheet.append([5, 2])
+            book.create_sheet("Families")
+            book.create_sheet("Part_Summary")
+            book.save(path)
+            result = subprocess.run([sys.executable,"-I","workers/parse_roll.py",str(path),"xlsx","partition"],capture_output=True,check=True)
+            result = json.loads(result.stdout)
+            self.assertEqual(result["rows"], 2)
+            self.assertEqual(result["excluded"], 2)
+            first = json.loads((path.parent / "part-5.jsonl").read_text())
+            self.assertEqual(first["relation_name_en"], "Relative")
+            self.assertEqual(first["ward"], "2")
+            self.assertNotIn("excluded", first.values())
+
 if __name__ == "__main__":
     unittest.main()

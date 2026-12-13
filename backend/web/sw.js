@@ -1,16 +1,16 @@
-const SHELL = ['/', '/assets/matdaan.css', '/client/app.js', '/client/workspace.js', '/client/workspace.css', '/manifest.webmanifest'];
+const SHELL = ['/', '/assets/matdaan.css', '/client/app.js', '/client/workspace.js', '/client/workspace.css', '/manifest.webmanifest','/assets/fa/css/fontawesome.min.css','/assets/fa/css/solid.min.css','/assets/fa/webfonts/fa-solid-900.woff2'];
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open('matdaan-shell-v2').then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open('matdaan-shell-v3').then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', event => event.waitUntil((async () => {
-  await caches.delete('matdaan-shell-v1');
+  await Promise.all(['matdaan-shell-v1','matdaan-shell-v2'].map(key=>caches.delete(key)));
   await self.clients.claim();
 })()));
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.search || !SHELL.includes(url.pathname) || url.pathname.startsWith('/api/') || url.pathname.startsWith('/admin')) return;
   event.respondWith((async () => {
-    const cache = await caches.open('matdaan-shell-v2');
+    const cache = await caches.open('matdaan-shell-v3');
     try {
       const fresh = await fetch(event.request);
       if (fresh.ok) await cache.put(event.request, fresh.clone());
