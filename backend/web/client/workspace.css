@@ -123,3 +123,35 @@ body.client-page.portal-active:not(.night) #site-header h1,body.client-page.port
 .client-page .slip-sheet__row.relative-row {border-radius:6px;padding-inline:9px}
 .client-page:not(.night) .voter-card__badge {background:#eef0e1;color:#4b5b38}
 @media print {.client-page .relative-row {print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+
+/* Keep a single focus indicator around the icon and search input. */
+.search-tools .search-bar {
+  padding: 4px 12px;
+  gap: 8px;
+  background: var(--paper);
+}
+.search-tools .search-bar:focus-within {
+  outline: 2px solid #ac792c;
+  outline-offset: 2px;
+}
+.search-tools #query { outline: none; box-shadow: none; border: 0; }
+.search-panel__foot { margin-top: 16px; padding-top: 12px; }
+#site-header .net-pill {
+  display: inline-flex;
+  background: #e8f3e9;
+  border-color: #bbd5bd;
+  color: #245937;
+}
+#site-header .net-pill.offline { background: #fff1d8; color: #754311; border-color: #ddc296; }
+#detail-dialog[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: min(90vh, 860px);
+  max-height: min(90dvh, 860px);
+}
+#detail-body { min-height: 0; max-height: none; overflow-y: auto; overscroll-behavior: contain; }
+#detail-dialog .dialog-foot {
+  align-items: stretch;
+  padding: 12px 16px max(12px, env(safe-area-inset-bottom));
+}
+#detail-dialog .dialog-foot button { min-height: 44px; white-space: normal; line-height: 1.4; }

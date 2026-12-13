@@ -277,6 +277,53 @@ def parse(rows, part_no, capture=None, issue=None):
     if columns is None:
         raise ValueError()
 
+SUMMARY_COLUMNS = {
+    "कुल मतदाता": "registered", "पुरुष (Male)": "male", "महिला (Female)": "female",
+    "अन्य (Other)": "other", "18-25 आयु": "age_18_25", "26-40 आयु": "age_26_40",
+    "41-60 आयु": "age_41_60", "61+ आयु": "age_61_plus",
+}
+
+def workbook_totals(path, parts):
+    """Read auxiliary sheet totals for parts present in the validated roll."""
+    import openpyxl
+    totals = {part: {} for part in parts}
+    with path.open("rb") as handle, contextlib.ExitStack() as stack:
+        book = openpyxl.load_workbook(handle, read_only=True, data_only=True, keep_links=False)
+        stack.callback(book.close)
+        for title in ("Part_Summary", "Families"):
+            if title not in book.sheetnames:
+                continue
+            sheet = book[title]
+            if (sheet.max_row or 0) > MAX_ROWS + 10 or (sheet.max_column or 0) > 100:
+                raise ValueError()
+            rows = iter(sheet.values)
+            headers = next(rows, ())
+            indices = {str(name).strip(): i for i, name in enumerate(headers)}
+            part_col = next((i for i, name in enumerate(headers) if column_key(name) == "part_no"), None)
+            if part_col is None:
+                continue
+            family_col = indices.get("परिवार आईडी (Family ID)")
+            if title == "Families":
+                if family_col is None:
+                    continue
+                for counts in totals.values():
+                    counts["families"] = 0
+            for row in rows:
+                part = str(row[part_col]).strip()
+                if not part.isdecimal() or int(part) not in totals:
+                    continue
+                counts = totals[int(part)]
+                if title == "Families":
+                    if row[family_col] not in (None, ""):
+                        counts["families"] += 1
+                else:
+                    for header, field in SUMMARY_COLUMNS.items():
+                        if header in indices:
+                            value = row[indices[header]]
+                            if type(value) is int and value >= 0:
+                                counts[field] = value
+    return totals
+
 def inspect(path, fmt, partition=False):
     if path.stat().st_size > MAX_BYTES:
         raise ValueError()
@@ -337,6 +384,7 @@ def inspect(path, fmt, partition=False):
         if digits and int(digits) not in (0, 1):
             counts[int(digits)] = counts.pop(1)
             sources[int(digits)] = 1
+    totals = workbook_totals(path, counts) if partition and fmt == "xlsx" else {}
     return {
         "state": summary.get("state") or "",
         "district": summary.get("district") or "",
@@ -349,7 +397,7 @@ def inspect(path, fmt, partition=False):
         "rows": total,
         "excluded": sum(issues.values()), "issues": issues, "example_rows": examples,
         "parts": [{"part_no": part, "count": counts[part], **({
-            "source_part": sources[part], "digest": groups[sources[part]]["digest"].hexdigest(),
+            "workbook_summary": totals.get(part, {}), "source_part": sources[part], "digest": groups[sources[part]]["digest"].hexdigest(),
             "name":groups[sources[part]]["name"], "address":groups[sources[part]]["address"]
         } if partition else {})} for part in sorted(counts)],
     }

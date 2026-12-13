@@ -143,7 +143,7 @@ export function importRoutes(){
       const cityId=/^[a-f0-9]{24}$/.test(String(req.body?.city_id??''))?req.body.city_id:undefined;
       let assembly=null;
       const summary=await inspectFile(stored.path,stored.fmt,'partition');
-      if(summary.excluded && (req.body?.accepted_exclusions!==String(summary.excluded) || req.body?.replace_roll==='1')){
+      if(summary.excluded && req.body?.accepted_exclusions!==String(summary.excluded)){
         return res.status(422).json({error:'review_excluded_rows',excluded:summary.excluded,issues:summary.issues,example_rows:summary.example_rows});
       }
       const name=String(req.body?.constituency_name||summary.constituency||'').trim();
@@ -247,13 +247,13 @@ export function importRoutes(){
     if(prior?.status==='active')return prior.staged;
     let job=prior;
     if(prior?.status==='failed'){
-      job=await ImportJob.findOneAndUpdate({_id:prior._id,status:'failed'},{$set:{status:'staging',staged:0,source_count:0,polling_station_name:station.polling_station_name,polling_station_address:station.polling_station_address}},{new:true});
+      job=await ImportJob.findOneAndUpdate({_id:prior._id,status:'failed'},{$set:{status:'staging',staged:0,source_count:0,workbook_summary:group.workbook_summary,polling_station_name:station.polling_station_name,polling_station_address:station.polling_station_address}},{new:true});
       if(!job)throw bad();
       await Voter.deleteMany({import_id:job._id,part_id:job.part_id});
     }else if(prior?.status==='preview'){
       return activateStaged(req,prior);
     }else if(prior)throw bad();
-    else job=await ImportJob.create({...match,...scope,actor_id:req.account._id,part_id:part?._id??new mongoose.Types.ObjectId(),status:'staging',polling_station_name:station.polling_station_name,polling_station_address:station.polling_station_address});
+    else job=await ImportJob.create({...match,...scope,actor_id:req.account._id,part_id:part?._id??new mongoose.Types.ObjectId(),status:'staging',workbook_summary:group.workbook_summary,polling_station_name:station.polling_station_name,polling_station_address:station.polling_station_address});
     try{
       const stream=createReadStream(source,{encoding:'utf8'});
       try{
@@ -277,7 +277,7 @@ export function importRoutes(){
       if(!current)throw bad();
       if(current.status==='active')return current.staged;
       if(current.status!=='preview')throw bad();
-      const meta={active_import_id:current._id,total_voters:current.staged,data_version:current.base_version+1,is_active:true,polling_station_name:current.polling_station_name,polling_station_address:current.polling_station_address};
+      const meta={workbook_summary:current.workbook_summary??null,active_import_id:current._id,total_voters:current.staged,data_version:current.base_version+1,is_active:true,polling_station_name:current.polling_station_name,polling_station_address:current.polling_station_address};
       if(current.mode==='create'){
         const location=scopeOf(current);delete location.part_id;
         await Part.create([{...location,...meta,_id:current.part_id,part_no:current.part_no}],{session});
@@ -300,7 +300,7 @@ export function importRoutes(){
       if(!job)throw bad();
       if(job.status==='active')return report(job);
       if(job.status!=='preview')throw bad();
-      const meta={active_import_id:job._id,total_voters:job.staged,data_version:job.base_version+1};
+      const meta={workbook_summary:null,active_import_id:job._id,total_voters:job.staged,data_version:job.base_version+1};
       if(job.mode==='create'){
         const scope=scopeOf(job);delete scope.part_id;
         await Part.create([{...scope,...meta,_id:job.part_id,part_no:job.part_no,polling_station_name:job.polling_station_name,polling_station_address:job.polling_station_address}],{session});

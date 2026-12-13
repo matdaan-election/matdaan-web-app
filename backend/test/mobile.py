@@ -45,12 +45,21 @@ try:
             assert page.locator("#filter-part").input_value()=="2"
             assert page.locator("#query").is_visible()
             assert not page.locator("#filter-panel").is_visible()
+            page.locator("#query").focus()
+            assert page.locator("#query").evaluate("e => getComputedStyle(e).outlineStyle === 'none'")
+            assert page.locator(".search-bar").evaluate("e => getComputedStyle(e).outlineStyle === 'solid'")
+            assert page.locator("#net").is_visible()
             page.locator("#filter-toggle").click()
             assert page.locator("#filter-panel").is_visible()
             page.locator("#filter-toggle").click()
             assert page.locator(".relative-name").inner_text().endswith("Relative fixture")
             page.locator(".voter-card__actions button").first.click()
             assert "Relative fixture" in page.locator("#detail-dialog .relative-row").inner_text()
+            assert page.locator("#detail-dialog .dialog-foot").evaluate("""e => {
+              const foot = e.getBoundingClientRect(), box = e.parentElement.getBoundingClientRect();
+              return foot.bottom <= box.bottom && foot.bottom <= innerHeight &&
+                [...e.children].every(b => b.getBoundingClientRect().bottom <= foot.bottom);
+            }""")
             page.locator("#detail-slip").click()
             assert "Relative fixture" in page.locator("#slip-preview .relative-row").inner_text()
             assert not errors,errors
