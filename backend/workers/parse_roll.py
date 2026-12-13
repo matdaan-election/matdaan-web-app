@@ -1,14 +1,19 @@
 """Read a bounded upload and stream validated source rows to the staging process."""
 import contextlib
+import hashlib
+from collections import OrderedDict
 import csv
 import json
 import pathlib
+import re
+import sqlite3
+import tempfile
 import sys
 import unicodedata
 import zipfile
 
-MAX_ROWS = 50000
-MAX_BYTES = 12 * 1024 * 1024
+MAX_ROWS = 350000
+MAX_BYTES = 64 * 1024 * 1024
 ALIASES = {
     "sr_no": ["serial number", "sr no", "sr_no", "क्रम संख्या", "क्रमांक", "क्र सं", "क्र.सं.", "क्र.सं"],
     "epic_no": ["epic", "epic no", "epic number", "epic_no", "ईपिक संख्या", "मतदाता पहचान पत्र संख्या", "मतदाता पहचान पत्र सं.", "मतदाता पहचान पत्र सं. (EPIC)"],
@@ -38,8 +43,24 @@ def clean_header(value):
     return " ".join(unicodedata.normalize("NFC", str(value)).lower().replace(".", "").strip().split())
 HEADERS = {clean_header(title): key for key, aliases in ALIASES.items() for title in aliases}
 
+# The App Ready workbook uses bilingual labels. Resolve the exact English
+# suffix first to keep Hindi and English name columns distinct.
+APP_READY = {
+    "part no":"part_no", "serial no":"sr_no", "epic no":"epic_no",
+    "voter name hindi":"name_hi", "voter name english":"name_en",
+    "relative name hindi":"relation_name_hi", "relative name english":"relation_name_en",
+    "relation":"relation_type", "age":"age", "age group":"age_group", "gender":"gender",
+    "house no":"house_no", "address / section":"section", "page no":"page_no",
+    "booth / polling station":"polling_station_name", "ward":"ward",
+    "prabhag":"prabhag", "gat":"gat", "village":"village", "society / colony":"colony"
+}
+def column_key(value):
+    label = clean_header(value)
+    suffix = re.search(r"\(([^()]*)\)$", label)
+    return APP_READY.get(suffix[1], HEADERS.get(label)) if suffix else HEADERS.get(label)
+
 def pick_sheet(names):
-    for candidate in ("मतदाता सूची", "Voter List", "Voters"):
+    for candidate in ("Voter_List", "मतदाता सूची", "Voter List", "Voters"):
         if candidate in names:
             return candidate
     for name in names:
@@ -60,7 +81,7 @@ def read_rows(path, fmt, stack):
         import openpyxl
         with zipfile.ZipFile(path) as archive:
             entries = archive.infolist()
-            if len(entries) > 600 or sum(entry.file_size for entry in entries) > 64 * 1024**2:
+            if len(entries) > 600 or sum(entry.file_size for entry in entries) > 640 * 1024**2:
                 raise ValueError()
             if any(entry.flag_bits & 1 or "vbaproject" in entry.filename.lower() for entry in entries):
                 raise ValueError()
@@ -137,6 +158,10 @@ def read_summary(path, fmt):
         return result
     if fmt == "xlsx":
         import openpyxl
+        with zipfile.ZipFile(path) as archive:
+            entries = archive.infolist()
+            if len(entries) > 600 or sum(e.file_size for e in entries) > 640 * 1024**2:
+                raise ValueError()
         # The upload is stored without an extension. openpyxl rejects a path it cannot classify.
         handle = path.open("rb")
         try:
@@ -180,13 +205,35 @@ def read_summary(path, fmt):
             workbook.release_resources()
     return result
 
-def parse(rows, part_no, capture=None):
+def decode_row(columns, row):
+    data = {}
+    for key, value in zip(columns, row):
+        if key is None or value is None or value == "":
+            continue
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        value = str(value)
+        if len(value) > 512 or value.lstrip().startswith("=") or "\x00" in value:
+            raise ValueError()
+        if key in ("age", "sr_no", "page_no", "part_no"):
+            value = int(value)
+            if value < 1 or (key == "age" and value > 125):
+                raise ValueError()
+        if key in ("name_source", "relative_source"):
+            suffix = "hi" if any("ऀ" <= c <= "ॿ" for c in value) else "en"
+            key = ("name_" if key == "name_source" else "relation_name_") + suffix
+        if key in data:
+            raise ValueError()
+        data[key] = value
+    return data
+
+def parse(rows, part_no, capture=None, issue=None):
     columns = None
     for line, row in enumerate(rows, 1):
         if line > MAX_ROWS + 10 or len(row) > 100:
             raise ValueError()
         if columns is None:
-            keys = [HEADERS.get(clean_header(v)) for v in row]
+            keys = [column_key(v) for v in row]
             if "sr_no" in keys and any(k in keys for k in ("name_en", "name_hi", "name_source")):
                 known = [k for k in keys if k]
                 if len(set(known)) != len(known):
@@ -197,25 +244,13 @@ def parse(rows, part_no, capture=None):
             continue
         if not any(v is not None and str(v).strip() for v in row):
             continue
-        data = {}
-        for key, value in zip(columns, row):
-            if key is None or value is None or value == "":
-                continue
-            if isinstance(value, float) and value.is_integer():
-                value = int(value)
-            value = str(value)
-            if len(value) > 512 or value.lstrip().startswith("=") or "\x00" in value:
-                raise ValueError()
-            if key in ("age", "sr_no", "page_no", "part_no"):
-                value = int(value)
-                if value < 1 or (key == "age" and value > 125):
-                    raise ValueError()
-            if key in ("name_source", "relative_source"):
-                suffix = "hi" if any("ऀ" <= c <= "ॿ" for c in value) else "en"
-                key = ("name_" if key == "name_source" else "relation_name_") + suffix
-            if key in data:
-                raise ValueError()
-            data[key] = value
+        try:
+            data = decode_row(columns, row)
+        except ValueError:
+            if issue is None:
+                raise
+            issue(line, "invalid cell")
+            continue
         for key in META:
             if key in data:
                 if capture is not None and not capture.get(key):
@@ -224,7 +259,15 @@ def parse(rows, part_no, capture=None):
                     data.pop(key)
         row_part = data.pop("part_no", None)
         if not data.get("sr_no") or not (data.get("name_hi") or data.get("name_en")):
-            raise ValueError()
+            if issue is None:
+                raise ValueError()
+            issue(line, "missing serial or voter name")
+            continue
+        if "part_no" in columns and row_part is None and issue is not None:
+            issue(line, "missing polling part")
+            continue
+        if capture is not None:
+            capture["source_line"] = line
         if part_no:
             if (row_part if row_part is not None else part_no) != part_no:
                 raise ValueError()
@@ -234,25 +277,66 @@ def parse(rows, part_no, capture=None):
     if columns is None:
         raise ValueError()
 
-def inspect(path, fmt):
+def inspect(path, fmt, partition=False):
+    if path.stat().st_size > MAX_BYTES:
+        raise ValueError()
     summary = read_summary(path, fmt)
-    capture = {}
-    counts = {}
+    capture, counts, groups = {}, {}, {}
+    handles = OrderedDict()
     total = 0
-    with contextlib.ExitStack() as stack:
-        for record in parse(read_rows(path, fmt, stack), 0, capture):
-            total += 1
-            part = int(record["part_no"])
-            counts[part] = counts.get(part, 0) + 1
+    issues, examples = {}, []
+    def issue(line, reason):
+        issues[reason] = issues.get(reason, 0) + 1
+        if len(examples) < 10:
+            examples.append(line)
+    try:
+        with contextlib.ExitStack() as stack:
+            scratch = stack.enter_context(tempfile.TemporaryDirectory())
+            seen = sqlite3.connect(str(pathlib.Path(scratch) / "keys.db"))
+            stack.callback(seen.close)
+            seen.execute("CREATE TABLE seen (part INTEGER, serial INTEGER, epic TEXT, PRIMARY KEY(part, serial), UNIQUE(part, epic))")
+            for record in parse(read_rows(path, fmt, stack), 0, capture, issue):
+                try:
+                    seen.execute("INSERT INTO seen VALUES(?,?,?)", (record["part_no"],record["sr_no"],record.get("epic_no")))
+                except sqlite3.IntegrityError:
+                    issue(capture["source_line"], "repeated serial or EPIC within part")
+                    continue
+                total += 1
+                part = int(record.pop("part_no"))
+                counts[part] = counts.get(part, 0) + 1
+                if not partition:
+                    continue
+                if part not in groups:
+                    if len(groups) >= 2000:
+                        raise ValueError()
+                    groups[part] = {"digest": hashlib.sha256(), "name": "", "address": ""}
+                group = groups[part]
+                for field, key in (("polling_station_name","name"), ("polling_station_address","address")):
+                    value = record.pop(field, "")
+                    if value and not group[key]:
+                        group[key] = value
+                line = (json.dumps(record,ensure_ascii=False)+"\n").encode()
+                group["digest"].update(line)
+                if part not in handles:
+                    if len(handles) >= 12:
+                        handles.popitem(last=False)[1].close()
+                    handles[part] = (path.parent / f"part-{part}.jsonl").open("ab")
+                handles.move_to_end(part)
+                handles[part].write(line)
+    finally:
+        for handle in handles.values():
+            handle.close()
     for key, value in capture.items():
         summary.setdefault(key, value)
     if not total:
         raise ValueError()
+    sources = {part: part for part in counts}
     sole = list(counts)
     if len(sole) == 1 and sole[0] == 1 and summary.get("part_no"):
         digits = "".join(ch for ch in str(summary["part_no"]) if ch.isdigit())
         if digits and int(digits) not in (0, 1):
             counts[int(digits)] = counts.pop(1)
+            sources[int(digits)] = 1
     return {
         "state": summary.get("state") or "",
         "district": summary.get("district") or "",
@@ -263,7 +347,11 @@ def inspect(path, fmt):
         "polling_station_name": summary.get("polling_station_name") or "",
         "polling_station_address": summary.get("polling_station_address") or "",
         "rows": total,
-        "parts": [{"part_no": part, "count": counts[part]} for part in sorted(counts)],
+        "excluded": sum(issues.values()), "issues": issues, "example_rows": examples,
+        "parts": [{"part_no": part, "count": counts[part], **({
+            "source_part": sources[part], "digest": groups[sources[part]]["digest"].hexdigest(),
+            "name":groups[sources[part]]["name"], "address":groups[sources[part]]["address"]
+        } if partition else {})} for part in sorted(counts)],
     }
 
 if __name__ == "__main__":
@@ -271,8 +359,8 @@ if __name__ == "__main__":
         source = pathlib.Path(sys.argv[1])
         fmt = sys.argv[2]
         mode = sys.argv[3]
-        if mode == "inspect":
-            print(json.dumps(inspect(source, fmt), ensure_ascii=False))
+        if mode in ("inspect", "partition"):
+            print(json.dumps(inspect(source, fmt, mode == "partition"), ensure_ascii=False))
         else:
             with contextlib.ExitStack() as stack:
                 for record in parse(read_rows(source, fmt, stack), int(mode)):

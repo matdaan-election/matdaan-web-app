@@ -1,8 +1,8 @@
 import express from 'express';
 import mongoose from 'mongoose';
 import multer from 'multer';
-import {existsSync} from 'node:fs';
-import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {existsSync,createReadStream} from 'node:fs';
+import {mkdtemp,rm,writeFile,rename} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -43,7 +43,7 @@ async function stageRows(job,iter){
 async function* readUpload(path,format,part){
   const proc=spawn(pythonBin(),['-I',worker,path,format,String(part)],{stdio:['ignore','pipe','ignore'],env:{PATH:process.env.PATH,LANG:'C.UTF-8'}});
   const done=once(proc,'close').catch(()=>[-1]);
-  const timeout=setTimeout(()=>proc.kill('SIGKILL'),120000);
+  const timeout=setTimeout(()=>proc.kill('SIGKILL'),600000);
   try{
     for await(const line of createInterface({input:proc.stdout}))yield JSON.parse(line);
     if((await done)[0]!==0)throw Object.assign(bad(),{publicError:'workbook_unreadable'});
@@ -91,12 +91,12 @@ export function importRoutes(){
       throw e;
     }finally{busy=false;if(dir)await rm(dir,{recursive:true,force:true});}
   });
-  const workbookUpload=multer({limits:{files:1,fileSize:12*1024*1024,fields:8,fieldSize:1024,parts:10}});
+  const workbookUpload=multer({dest:tmpdir(),limits:{files:1,fileSize:64*1024*1024,fields:8,fieldSize:1024,parts:10}});
   function sameName(value){return {$regex:'^'+value.trim().replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$',$options:'i'};}
-  async function inspectFile(path,fmt){
-    const proc=spawn(pythonBin(),['-I',worker,path,fmt,'inspect'],{stdio:['ignore','pipe','ignore'],env:{PATH:process.env.PATH,LANG:'C.UTF-8'}});
+  async function inspectFile(path,fmt,mode='inspect'){
+    const proc=spawn(pythonBin(),['-I',worker,path,fmt,mode],{stdio:['ignore','pipe','ignore'],env:{PATH:process.env.PATH,LANG:'C.UTF-8'}});
     const done=once(proc,'close').catch(()=>[-1]);
-    const timeout=setTimeout(()=>proc.kill('SIGKILL'),120000);
+    const timeout=setTimeout(()=>proc.kill('SIGKILL'),600000);
     let out='';
     try{
       for await(const chunk of proc.stdout){out+=chunk;if(out.length>1000000)throw bad();}
@@ -106,11 +106,14 @@ export function importRoutes(){
   }
   async function storedFile(req){
     const fmt=extname(req.file?.originalname??'').slice(1).toLowerCase();
-    if(!['xls','xlsx','csv'].includes(fmt)||!req.file?.size)throw bad();
+    if(!['xls','xlsx','csv'].includes(fmt)||!req.file?.size){
+      if(req.file?.path)await rm(req.file.path,{force:true});
+      throw bad();
+    }
     const dir=await mkdtemp(join(tmpdir(),'matdaan-'));
     const path=join(dir,'upload');
-    await writeFile(path,req.file.buffer,{mode:0o600});
-    delete req.file.buffer;
+    try{await rename(req.file.path,path);}
+    catch(error){await rm(req.file.path,{force:true});await rm(dir,{recursive:true,force:true});throw error;}
     return {dir,path,fmt};
   }
   router.post('/inspect',(req,res,next)=>{
@@ -138,47 +141,29 @@ export function importRoutes(){
       const requested=String(req.body?.constituency_id??'');
       const constituencyId=/^[a-f0-9]{24}$/.test(requested)?requested:undefined;
       const cityId=/^[a-f0-9]{24}$/.test(String(req.body?.city_id??''))?req.body.city_id:undefined;
-      const typedName=String(req.body?.constituency_name||'').trim();
       let assembly=null;
-      if(!constituencyId && cityId && typedName){
-        assembly=await mongoose.connection.transaction(session=>ensureAssembly(session,{cityId,name:typedName,nameEn:req.body?.name_en,nameHi:req.body?.name_hi,acNumber:req.body?.ac_number,summary:{}}));
-      }
-      let summary;
-      try{summary=await inspectFile(stored.path,stored.fmt);}
-      catch(error){
-        if(assembly)return res.status(422).json({error:'voters_not_imported',constituency_id:assembly._id,name_hi:assembly.name_hi,name_en:assembly.name_en});
-        throw error;
+      const summary=await inspectFile(stored.path,stored.fmt,'partition');
+      if(summary.excluded && (req.body?.accepted_exclusions!==String(summary.excluded) || req.body?.replace_roll==='1')){
+        return res.status(422).json({error:'review_excluded_rows',excluded:summary.excluded,issues:summary.issues,example_rows:summary.example_rows});
       }
       const name=String(req.body?.constituency_name||summary.constituency||'').trim();
       if(!assembly){
         if(!constituencyId && !name && !cityId)throw bad();
         assembly=await mongoose.connection.transaction(session=>ensureAssembly(session,{constituencyId,cityId,name,nameEn:req.body?.name_en,nameHi:req.body?.name_hi,acNumber:req.body?.ac_number,summary}));
       }
-      const groups=new Map();
       try{
-      for await(const entry of readUpload(stored.path,stored.fmt,0)){
-        const partNo=Number(entry.part_no)||1;
-        if(!groups.has(partNo))groups.set(partNo,{rows:[],name:'',address:''});
-        const group=groups.get(partNo);
-        if(entry.polling_station_name && !group.name)group.name=String(entry.polling_station_name).slice(0,200);
-        if(entry.polling_station_address && !group.address)group.address=String(entry.polling_station_address).slice(0,512);
-        delete entry.part_no;delete entry.polling_station_name;delete entry.polling_station_address;
-        group.rows.push(entry);
-      }
-      if(groups.size===1 && groups.has(1) && summary.part_no){
-        const named=Number(String(summary.part_no).replace(/\D/g,''));
-        if(named>1){groups.set(named,groups.get(1));groups.delete(1);}
-      }
-      let voters=0;
-      for(const [partNo,group] of groups){
-        const station={
-          polling_station_name:(group.name||(summary.polling_station_name&&(groups.size===1||String(summary.part_no).replace(/\D/g,'')===String(partNo))?summary.polling_station_name:'')||('Part '+partNo)).slice(0,200),
-          polling_station_address:(group.address||(groups.size===1||String(summary.part_no||'').replace(/\D/g,'')===String(partNo)?summary.polling_station_address:'')||'').slice(0,512)
-        };
-        voters+=await stagePart(req,assembly,partNo,group.rows,station);
-      }
-      if(String(req.body?.replace_roll)==='1'&&groups.size)await purgeReplaced(assembly._id,[...groups.keys()]);
-      res.status(201).json({constituency_id:assembly._id,name_en:assembly.name_en,name_hi:assembly.name_hi,parts:groups.size,voters});
+        let voters=0;
+        for(const group of summary.parts){
+          const partNo=group.part_no;
+          const station={
+            polling_station_name:group.name||(summary.parts.length===1 && summary.polling_station_name)||('Part '+partNo),
+            polling_station_address:group.address||(summary.parts.length===1 && summary.polling_station_address)||''
+          };
+          const source=join(dir,'part-'+group.source_part+'.jsonl');
+          voters+=await stagePart(req,assembly,partNo,source,group,station);
+        }
+        if(String(req.body?.replace_roll)==='1' && summary.parts.length)await purgeReplaced(assembly._id,summary.parts.map(item=>item.part_no));
+        res.status(201).json({constituency_id:assembly._id,name_en:assembly.name_en,name_hi:assembly.name_hi,parts:summary.parts.length,voters});
       }catch(error){
         if(assembly && !res.headersSent)return res.status(422).json({error:'voters_not_imported',constituency_id:assembly._id,name_hi:assembly.name_hi,name_en:assembly.name_en});
         throw error;
@@ -252,12 +237,12 @@ export function importRoutes(){
       }
     }
   }
-  async function stagePart(req,assembly,partNo,list,station){
+  async function stagePart(req,assembly,partNo,source,group,station){
     const scope={state_id:assembly.state_id,city_id:assembly.city_id,vidhan_sabha_id:assembly._id};
     const part=await Part.findOne({...scope,part_no:partNo}).lean();
     if(part && part.is_active===false)throw bad();
     const mode=part?'replace':'create';
-    const match={vidhan_sabha_id:assembly._id,part_no:partNo,base_version:part?.data_version??0,source_digest:digest(JSON.stringify(list)),mode};
+    const match={vidhan_sabha_id:assembly._id,part_no:partNo,base_version:part?.data_version??0,source_digest:group.digest,mode};
     const prior=await ImportJob.findOne(match);
     if(prior?.status==='active')return prior.staged;
     let job=prior;
@@ -270,8 +255,13 @@ export function importRoutes(){
     }else if(prior)throw bad();
     else job=await ImportJob.create({...match,...scope,actor_id:req.account._id,part_id:part?._id??new mongoose.Types.ObjectId(),status:'staging',polling_station_name:station.polling_station_name,polling_station_address:station.polling_station_address});
     try{
-      await stageRows(job,(async function*(){for(const row of list)yield row;})());
-      job.source_count=list.length;
+      const stream=createReadStream(source,{encoding:'utf8'});
+      try{
+        const lines=createInterface({input:stream,crlfDelay:Infinity});
+        await stageRows(job,(async function*(){for await(const line of lines)yield JSON.parse(line);})());
+      }finally{stream.destroy();}
+      job.source_count=group.count;
+      if(job.source_count!==job.staged)throw bad();
       if(await Voter.countDocuments({import_id:job._id,part_id:job.part_id})!==job.staged)throw bad();
       job.status='preview';await job.save();
       return activateStaged(req,job);

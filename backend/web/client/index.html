@@ -4,12 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#064e46">
+  <meta name="theme-color" content="#faf4e9">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Matdaan">
   <title>मतदाता खोज पोर्टल · Matdaan</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/assets/matdaan.css">
+  <link rel="stylesheet" href="/assets/fa/css/fontawesome.min.css">
+  <link rel="stylesheet" href="/assets/fa/css/solid.min.css">
   <link rel="stylesheet" href="/client/workspace.css">
   <script defer src="/client/app.js"></script>
   <script defer src="/client/workspace.js"></script>
@@ -45,19 +47,18 @@
 
     <div id="app" hidden>
       <nav id="workspace-nav" aria-label="Workspace navigation"></nav>
-      <div id="workspace-toolbar"><div><small>MATDAAN / मतदाता</small><h2 id="page-title" tabindex="-1">Dashboard</h2></div><button id="quick-settings" type="button">Settings / सेटिंग्स</button></div>
+      <div id="workspace-toolbar"><div><small>MATDAAN / मतदाता</small><h2 id="page-title" tabindex="-1">Dashboard</h2></div><button id="quick-settings" type="button"><i class="fa-solid fa-gear" aria-hidden="true"></i> Settings / सेटिंग्स</button></div>
       <section id="view-home" data-view="home">
         <div class="banner-zone">
           <div id="banner-fallback" class="workspace-hero">
             <div><span class="workspace-label">Constituency / विधानसभा</span>
             <h3 id="hero-name"></h3><p id="hero-area"></p>
             <p><strong id="banner-headline"></strong> <span id="banner-subline"></span></p>
-            <p id="banner-helpline" hidden></p></div><span class="hero-mark" aria-hidden="true">✓</span>
+            <p id="banner-helpline" hidden></p></div><span class="hero-mark" aria-hidden="true"><i class="fa-solid fa-sun" aria-hidden="true"></i></span>
           </div><img id="banner" class="banner-image" alt="Client banner" hidden>
         </div>
-        <button class="workspace-search" data-go="search"><span aria-hidden="true">⌕</span><strong>Search voters / मतदाता खोजें</strong><span aria-hidden="true">→</span></button>
-        <div class="workspace-shortcuts"><button data-go="lists">Polling parts / मतदान भाग <b>↗</b></button><button data-go="report">Report / रिपोर्ट <b>↗</b></button></div>
         <div class="metric-grid"><article><span>Registered voters / मतदाता</span><strong id="dash-total">—</strong></article><article><span>Assigned parts / आवंटित भाग</span><strong id="dash-parts">—</strong></article></div>
+        <div class="home-actions"><button type="button" data-go="search"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span>Search voters / मतदाता खोजें</span><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button><button type="button" data-go="lists"><i class="fa-solid fa-map-location-dot" aria-hidden="true"></i><span>Polling parts / मतदान भाग</span><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button><button type="button" data-go="report"><i class="fa-solid fa-chart-column" aria-hidden="true"></i><span>Report / रिपोर्ट</span><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>
       </section>
       <section id="view-lists" data-view="lists" hidden><label class="station-search">Find a polling part / भाग खोजें<input id="station-query" type="search" placeholder="Part number or station name"></label><div id="station-list"></div></section>
       <section id="view-report" data-view="report" hidden><div class="report-switch" aria-label="Report sections"><button data-report="overview" aria-pressed="true">Overview / सारांश</button><button data-report="insights" aria-pressed="false">Insights / विवरण</button><button data-report="exports" aria-pressed="false">Exports / निर्यात</button></div>
@@ -66,11 +67,12 @@
       <div id="report-exports" class="report-box" hidden><h3>Part-wise voter counts / भागवार मतदाता संख्या</h3><p>One row per polling part / प्रत्येक भाग की एक पंक्ति</p><button id="export-summary" type="button">Download CSV ↓</button></div></section>
       <section id="view-search" data-view="search" hidden>
       <section class="search-panel card">
-        <div class="search-bar">
-          <span class="search-icon" aria-hidden="true">⌕</span>
-          <input id="query" type="search" autocomplete="off" placeholder="नाम, पिता/पति, EPIC, मकान सं., क्र.सं. से खोजें | Search by name, EPIC, house, serial">
+        <div class="search-tools"><div class="search-bar">
+          <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+          <input id="query" type="search" autocomplete="off" aria-label="Search voters / मतदाता खोजें" placeholder="Name, relative, EPIC / नाम, संबंधी">
         </div>
-        <div class="filter-grid">
+        <button id="filter-toggle" type="button" aria-expanded="false" aria-controls="filter-panel"><i class="fa-solid fa-sliders" aria-hidden="true"></i> Filters / फ़िल्टर <span id="filter-count"></span></button></div>
+        <div id="filter-panel" hidden><div class="filter-grid">
           <label class="filter-field">भाग / Part<select id="filter-part"><option value="">All parts / सभी भाग</option></select></label>
           <label class="filter-field">अनुभाग / Section
             <select id="filter-section"><option value="">सभी अनुभाग (All Sections)</option></select>
@@ -93,10 +95,11 @@
             </select>
           </label>
         </div>
+        <button id="reset-filters" class="link-btn" type="button">फ़िल्टर रीसेट / Reset</button></div>
         <div class="search-panel__foot">
           <p id="result-count">कुल परिणाम: 0 मतदाता</p>
           <div class="search-panel__actions">
-            <button id="reset-filters" class="link-btn" type="button">फ़िल्टर रीसेट / Reset</button>
+
             <button id="refresh-data" class="link-btn" type="button">अपडेट डेटा / Sync</button>
           </div>
         </div>
@@ -131,7 +134,7 @@
     <div class="dialog-head slip-head">
       <div>
         <h2>मतदाता पर्ची / Voter Slip Designer</h2>
-        <p>Ready to share as PNG image on WhatsApp</p>
+        <p>Print or share / प्रिंट या साझा करें</p>
       </div>
       <button type="button" class="dialog-close" data-close aria-label="Close">×</button>
     </div>
@@ -141,10 +144,10 @@
         <input id="slip-phone" inputmode="numeric" maxlength="10" placeholder="10-digit mobile">
       </label>
       <div class="slip-actions">
-        <button type="button" id="slip-whatsapp" class="green">WhatsApp पर इमेज भेजें</button>
-        <button type="button" id="slip-download" class="primary">पर्ची डाउनलोड (PNG)</button>
-        <button type="button" id="slip-text" class="secondary green-outline">WhatsApp टेक्स्ट शेयर</button>
-        <button type="button" id="slip-print" class="secondary">प्रिंट करें / Print</button>
+        <button type="button" id="slip-whatsapp" class="green"><i class="fa-solid fa-share-nodes" aria-hidden="true"></i> WhatsApp पर इमेज भेजें</button>
+        <button type="button" id="slip-download" class="primary"><i class="fa-solid fa-download" aria-hidden="true"></i> पर्ची डाउनलोड (PNG)</button>
+        <button type="button" id="slip-text" class="secondary green-outline"><i class="fa-solid fa-message" aria-hidden="true"></i> WhatsApp टेक्स्ट शेयर</button>
+        <button type="button" id="slip-print" class="secondary"><i class="fa-solid fa-print" aria-hidden="true"></i> प्रिंट करें / Print</button>
       </div>
     </div>
   </dialog>

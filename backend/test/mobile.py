@@ -30,7 +30,7 @@ try:
                     data = {"client_id":"fixture", "client_name":"Fixture", "parts":[part], "voters":1,
                             "expires_at":"2099-01-01", "version":1}
                 elif endpoint == "directory":
-                    data = {"items":[{"part_no":2,"sr_no":12,"name_en":"Fixture"}],"next":None}
+                    data = {"items":[{"part_no":2,"sr_no":12,"name_en":"Fixture","relation_name_en":"Relative fixture"}],"next":None}
                 route.fulfill(status=200,content_type="application/json",body=json.dumps(data))
             page.route("**/api/v1/client/**",directory)
             page.goto(f"http://127.0.0.1:{port}/")
@@ -43,6 +43,16 @@ try:
             page.locator("#workspace-nav [data-go=lists]").click()
             page.locator(".station-row").click()
             assert page.locator("#filter-part").input_value()=="2"
+            assert page.locator("#query").is_visible()
+            assert not page.locator("#filter-panel").is_visible()
+            page.locator("#filter-toggle").click()
+            assert page.locator("#filter-panel").is_visible()
+            page.locator("#filter-toggle").click()
+            assert page.locator(".relative-name").inner_text().endswith("Relative fixture")
+            page.locator(".voter-card__actions button").first.click()
+            assert "Relative fixture" in page.locator("#detail-dialog .relative-row").inner_text()
+            page.locator("#detail-slip").click()
+            assert "Relative fixture" in page.locator("#slip-preview .relative-row").inner_text()
             assert not errors,errors
             page.close()
         browser.close()
