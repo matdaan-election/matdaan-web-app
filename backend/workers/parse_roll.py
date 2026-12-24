@@ -70,12 +70,26 @@ def pick_sheet(names):
         return names[0]
     return None
 
+def tracked_rows(rows, sheet, total=None):
+    if "--progress" not in sys.argv[4:]:
+        yield from rows
+        return
+    count = 0
+    def notify():
+        print(json.dumps({"sheet": sheet, "read": count, "total": total}), file=sys.stderr, flush=True)
+    notify()
+    for count, row in enumerate(rows, 1):
+        if count % 2000 == 0:
+            notify()
+        yield row
+    notify()
+
 def read_rows(path, fmt, stack):
     if path.stat().st_size > MAX_BYTES:
         raise ValueError()
     if fmt == "csv":
         source = stack.enter_context(path.open(encoding="utf-8-sig", newline=""))
-        return csv.reader(source, strict=True)
+        return tracked_rows(csv.reader(source, strict=True), "Voter list")
     if fmt == "xlsx":
         import defusedxml
         import openpyxl
@@ -91,7 +105,7 @@ def read_rows(path, fmt, stack):
         sheet = workbook[sheet_name] if sheet_name else None
         if sheet is None or (sheet.max_column or 0) > 100 or (sheet.max_row or 0) > MAX_ROWS + 10:
             raise ValueError()
-        return sheet.iter_rows(values_only=True)
+        return tracked_rows(sheet.iter_rows(values_only=True), sheet.title, sheet.max_row)
     if fmt == "xls":
         import xlrd
         with path.open("rb") as fh:
@@ -103,7 +117,7 @@ def read_rows(path, fmt, stack):
         sheet = workbook.sheet_by_name(sheet_name) if sheet_name else None
         if sheet is None or sheet.ncols > 100 or sheet.nrows > MAX_ROWS + 10:
             raise ValueError()
-        return (sheet.row_values(i) for i in range(sheet.nrows))
+        return tracked_rows((sheet.row_values(i) for i in range(sheet.nrows)), sheet.name, sheet.nrows)
     raise ValueError()
 
 def classify(key):
@@ -296,7 +310,7 @@ def workbook_totals(path, parts):
             sheet = book[title]
             if (sheet.max_row or 0) > MAX_ROWS + 10 or (sheet.max_column or 0) > 100:
                 raise ValueError()
-            rows = iter(sheet.values)
+            rows = tracked_rows(sheet.values, title, sheet.max_row)
             headers = next(rows, ())
             indices = {str(name).strip(): i for i, name in enumerate(headers)}
             part_col = next((i for i, name in enumerate(headers) if column_key(name) == "part_no"), None)

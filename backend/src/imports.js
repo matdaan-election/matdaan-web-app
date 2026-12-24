@@ -11,7 +11,7 @@ import {createInterface} from 'node:readline';
 import {once} from 'node:events';
 import {z} from 'zod';
 import {Part,Assembly,Voter,ImportJob,Audit,State,City} from './models.js';
-import {digest,normalize} from './security.js';
+import {digest,normalize,token} from './security.js';
 const worker=fileURLToPath(new URL('../workers/parse_roll.py',import.meta.url));
 const bundledPython=fileURLToPath(new URL('../.parser/bin/python',import.meta.url));
 function pythonBin(){return existsSync(bundledPython)?bundledPython:'python3';}
@@ -93,14 +93,26 @@ export function importRoutes(){
   });
   const workbookUpload=multer({dest:tmpdir(),limits:{files:1,fileSize:64*1024*1024,fields:8,fieldSize:1024,parts:10}});
   function sameName(value){return {$regex:'^'+value.trim().replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$',$options:'i'};}
-  async function inspectFile(path,fmt,mode='inspect'){
-    const proc=spawn(pythonBin(),['-I',worker,path,fmt,mode],{stdio:['ignore','pipe','ignore'],env:{PATH:process.env.PATH,LANG:'C.UTF-8'}});
+  async function inspectFile(path,fmt,mode='inspect',progress){
+    const proc=spawn(pythonBin(),['-I',worker,path,fmt,mode,...(progress?['--progress']:[])],{stdio:['ignore','pipe',progress?'pipe':'ignore'],env:{PATH:process.env.PATH,LANG:'C.UTF-8'}});
     const done=once(proc,'close').catch(()=>[-1]);
-    const timeout=setTimeout(()=>proc.kill('SIGKILL'),600000);
+    let stalled=false;
+    const timeout=setTimeout(()=>{stalled=true;proc.kill('SIGKILL');},600000);
+    if(progress){
+      createInterface({input:proc.stderr}).on('line',line=>{
+        try {
+          const row=JSON.parse(line);
+          if(typeof row.sheet==='string' && Number.isSafeInteger(row.read)){
+            timeout.refresh();
+            progress(row);
+          }
+        } catch { /* Only structured progress goes to the browser. */ }
+      });
+    }
     let out='';
     try{
       for await(const chunk of proc.stdout){out+=chunk;if(out.length>1000000)throw bad();}
-      if((await done)[0]!==0)throw Object.assign(bad(),{publicError:'workbook_unreadable'});
+      if((await done)[0]!==0)throw Object.assign(bad(),{publicError:stalled?'workbook_stalled':'workbook_unreadable'});
       try{return JSON.parse(out);}catch{throw bad();}
     }finally{clearTimeout(timeout);proc.kill();await done;}
   }
@@ -116,6 +128,83 @@ export function importRoutes(){
     catch(error){await rm(req.file.path,{force:true});await rm(dir,{recursive:true,force:true});throw error;}
     return {dir,path,fmt};
   }
+  // The service has one parser slot and one temporary replacement preview.
+  let replacement;
+  function discard(job){
+    clearTimeout(job.timer);
+    if(replacement===job)replacement=null;
+    return rm(job.dir,{recursive:true,force:true});
+  }
+  function expire(job){
+    job.timer=setTimeout(()=>discard(job).catch(()=>{}),30*60*1000);
+    job.timer.unref();
+  }
+  function current(req){
+    return replacement?.owner===String(req.account._id) && replacement.target===req.params.target
+      ? replacement : null;
+  }
+  const route='/replacement/:target';
+  router.get(route,(req,res)=>{
+    const job=current(req);
+    return job?res.json(job.status):res.status(404).json({error:'preview_missing'});
+  });
+  router.post(route,(req,res,next)=>{
+    if(!id.safeParse(req.params.target).success)return res.sendStatus(400);
+    if(busy)return res.status(429).json({error:'worker_busy'});
+    busy=true;
+    workbookUpload.single('file')(req,res,err=>{
+      if(err){busy=false;return res.status(400).json({error:'invalid_upload'});}
+      next();
+    });
+  },async(req,res)=>{
+    let stored,job;
+    try{
+      stored=await storedFile(req);
+      if(replacement)await discard(replacement);
+      job={owner:String(req.account._id),target:req.params.target,dir:stored.dir,
+        status:{id:token(),filename:req.file.originalname.slice(0,200),phase:'reading',started:Date.now()}};
+      replacement=job;
+      res.status(202).json(job.status);
+      const summary=await inspectFile(stored.path,stored.fmt,'partition',row=>Object.assign(job.status,row));
+      await rm(stored.path,{force:true});
+      job.summary=summary;
+      Object.assign(job.status,{phase:'ready',rows:summary.rows,parts:summary.parts.length,
+        excluded:summary.excluded,examples:summary.example_rows,issues:summary.issues});
+    }catch(error){
+      if(!job)throw error;
+      Object.assign(job.status,{phase:'failed',error:error.publicError||'workbook_unreadable'});
+      await rm(job.dir,{recursive:true,force:true});
+    }finally{
+      busy=false;
+      if(job)expire(job);
+      else if(stored)await rm(stored.dir,{recursive:true,force:true});
+    }
+  });
+  router.post(route+'/confirm',async(req,res)=>{
+    const job=current(req);
+    if(!job || req.body.id!==job.status.id)return res.status(410).json({error:'preview_missing'});
+    if(['writing','done'].includes(job.status.phase))return res.json(job.status);
+    if(busy)return res.status(429).json({error:'worker_busy'});
+    if(job.status.phase!=='ready' || req.body.replace!==true ||
+        (job.summary.excluded && req.body.accepted_exclusions!==job.summary.excluded))throw bad();
+    busy=true;
+    clearTimeout(job.timer);
+    Object.assign(job.status,{phase:'writing',completed:0,voters:0});
+    res.status(202).json(job.status);
+    try{
+      const assembly=await Assembly.findOne({_id:job.target,is_active:true});
+      if(!assembly)throw bad();
+      const result=await writeWorkbook(req,assembly,job.dir,job.summary,true,step=>Object.assign(job.status,step));
+      Object.assign(job.status,{phase:'done',voters:result.voters});
+    }catch(error){
+      const quota = error.code===8000 && /quota|space/i.test(error.message||'');
+      Object.assign(job.status,{phase:'failed',error:quota?'database_capacity':'database_write_failed'});
+    }finally{
+      busy=false;
+      expire(job);
+      await rm(job.dir,{recursive:true,force:true});
+    }
+  });
   router.post('/inspect',(req,res,next)=>{
     if(busy)return res.status(429).json({error:'worker_busy'});
     busy=true;
@@ -153,24 +242,31 @@ export function importRoutes(){
         assembly=await mongoose.connection.transaction(session=>ensureAssembly(session,{constituencyId,cityId,name,nameEn:req.body?.name_en,nameHi:req.body?.name_hi,acNumber:req.body?.ac_number,summary}));
       }
       try{
-        let voters=0;
-        for(const group of summary.parts){
-          const partNo=group.part_no;
-          const station={
-            polling_station_name:group.name||group.workbook_summary?.station||(summary.parts.length===1 && summary.polling_station_name)||('Part '+partNo),
-            polling_station_address:group.address||(summary.parts.length===1 && summary.polling_station_address)||''
-          };
-          const source=join(dir,'part-'+group.source_part+'.jsonl');
-          voters+=await stagePart(req,assembly,partNo,source,group,station);
-        }
-        if(String(req.body?.replace_roll)==='1' && summary.parts.length)await purgeReplaced(assembly._id,summary.parts.map(item=>item.part_no));
-        res.status(201).json({constituency_id:assembly._id,name_en:assembly.name_en,name_hi:assembly.name_hi,parts:summary.parts.length,voters});
+        const result=await writeWorkbook(req,assembly,dir,summary,req.body?.replace_roll==='1');
+        res.status(201).json(result);
       }catch(error){
         if(assembly && !res.headersSent)return res.status(422).json({error:'voters_not_imported',constituency_id:assembly._id,name_hi:assembly.name_hi,name_en:assembly.name_en});
         throw error;
       }
     }finally{busy=false;if(dir)await rm(dir,{recursive:true,force:true});}
   });
+  async function writeWorkbook(req,assembly,dir,summary,replace,progress){
+    let voters=0;
+    let completed=0;
+    for(const group of summary.parts){
+      const partNo=group.part_no;
+      const station={
+        polling_station_name:group.name||group.workbook_summary?.station||(summary.parts.length===1 && summary.polling_station_name)||('Part '+partNo),
+        polling_station_address:group.address||(summary.parts.length===1 && summary.polling_station_address)||''
+      };
+      const source=join(dir,'part-'+group.source_part+'.jsonl');
+      progress?.({part:partNo,completed,voters});
+      voters+=await stagePart(req,assembly,partNo,source,group,station);
+      progress?.({part:partNo,completed:++completed,voters});
+    }
+    if(replace && summary.parts.length)await purgeReplaced(assembly._id,summary.parts.map(item=>item.part_no));
+    return {constituency_id:assembly._id,name_en:assembly.name_en,name_hi:assembly.name_hi,parts:summary.parts.length,voters};
+  }
   async function ensureAssembly(session,{constituencyId,cityId,name,nameEn,nameHi,acNumber,summary}){
     if(constituencyId){
       const chosen=await Assembly.findById(constituencyId).session(session);

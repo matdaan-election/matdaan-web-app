@@ -82,74 +82,174 @@ function renderSaved(items) {
 }
 
 let selectedRoll;
-let reviewedFile;
-let excludedRows = 0;
+let preview;
+let pollTimer;
+let rollView = 0;
+const number = value => Number(value || 0).toLocaleString('en-IN');
+const rollPath = () => 'imports/replacement/' + selectedRoll._id;
+const rollErrors = {
+  invalid_upload:'Choose a CSV, XLS or XLSX file up to 64 MiB.',
+  worker_busy:'Another workbook is processing. Check its status before retrying.',
+  workbook_unreadable:'The server could not read the workbook. Check the file format and voter columns, then choose the file again.',
+  workbook_stalled:'The workbook reader stopped reporting progress. Select the file to retry.',
+  database_capacity:'The database reached its storage limit. Check Atlas storage before retrying.',
+  database_write_failed:'The database update stopped. Review the saved constituency totals before retrying.',
+  preview_missing:'The review expired or the server restarted. Select the file again. Check the saved totals if replacement had started.'
+};
+function rollMessage(text) { $('roll-review').textContent = text; }
+function progress(done,total) {
+  const bar = $('roll-progress');
+  bar.hidden = false;
+  if(total > 0) { bar.max = total; bar.value = Math.min(done,total); }
+  else bar.removeAttribute('value');
+}
+function rollControls(phase) {
+  const ready = phase === 'ready';
+  $('roll-file').disabled = ['uploading','reading','writing','connecting'].includes(phase);
+  $('cancel-roll').disabled = phase === 'uploading';
+  $('roll-replace-confirm').disabled = !ready;
+  $('roll-confirm-label').hidden = !ready;
+  $('roll-exclusions').hidden = !ready || !preview?.excluded;
+  $('save-roll').disabled = !ready || !$('roll-replace-confirm').checked ||
+    (Boolean(preview?.excluded) && !$('roll-accept').checked);
+  $('roll-retry').hidden = phase !== 'disconnected';
+  if(!['uploading','reading','writing'].includes(phase)) $('roll-progress').hidden = true;
+}
 function openRoll(row) {
-  if (!$('roll-progress').hidden) return;
+  if ($('cancel-roll').disabled) return;
+  clearTimeout(pollTimer);
+  const view = ++rollView;
   selectedRoll = row;
-  reviewedFile = null;
-  excludedRows = 0;
+  preview = null;
   $('roll-replace').reset();
   $('roll-replace').hidden = false;
-  $('roll-exclusions').hidden = true;
-  $('roll-review').textContent = '';
   $('roll-heading').textContent = 'Update workbook · ' + [row.name_hi || row.name_en, 'AC ' + row.ac_number, row.city].join(' · ');
-  $('save-roll').disabled = true;
-  $('roll-file').focus();
+  rollControls('connecting');
+  rollMessage('Checking for an existing update…');
+  pollRoll(view,true);
 }
-function rollBusy(busy) {
-  $('roll-progress').hidden = !busy;
-  $('roll-file').disabled = $('cancel-roll').disabled = busy;
-  $('save-roll').disabled = busy || !reviewedFile;
+function showRoll(status) {
+  if(preview?.id !== status.id){
+    $('roll-accept').checked = $('roll-replace-confirm').checked = false;
+  }
+  preview = status;
+  rollControls(status.phase);
+  switch(status.phase) {
+    case 'reading':
+      progress(status.read,status.total);
+      rollMessage(status.sheet ? 'Reading ' + status.sheet + ' · ' + number(status.read) +
+        (status.total ? ' / ' + number(status.total) : '') + ' sheet rows' : 'Upload received. Opening workbook…');
+      break;
+    case 'ready':
+      rollMessage('Reviewed ' + status.filename + ' · ' + number(status.rows) + ' valid voters across ' + number(status.parts) + ' parts. ' +
+        (status.excluded ? number(status.excluded) + ' excluded (' + Object.entries(status.issues).map(([reason,n]) => number(n) + ' ' + reason).join(', ') +
+          '). Example Excel rows: ' + status.examples.join(', ') + '. ' : '') +
+        'Confirm below to replace the saved roll.');
+      break;
+    case 'writing':
+      progress(status.completed,status.parts);
+      rollMessage((status.completed === status.parts ? 'Finalizing replacement' : 'Saving polling part ' + (status.part || '…')) +
+        ' · ' + number(status.completed) + ' / ' + number(status.parts) + ' parts saved · ' + number(status.voters) + ' voters.');
+      break;
+    case 'done':
+      rollMessage('Replacement complete · ' + number(status.voters) + ' voters in ' + number(status.parts) + ' parts.');
+      syncAfterImport();
+      break;
+    case 'failed':
+      $('roll-file').value = '';
+      rollMessage((rollErrors[status.error] || 'The update stopped.') +
+        (Number.isInteger(status.completed) ? ' Parts saved: ' + number(status.completed) + ' / ' + number(status.parts) + '.' : ''));
+      syncAfterImport();
+      break;
+  }
 }
-$('cancel-roll').onclick = () => { $('roll-replace').hidden = true; };
-$('roll-file').onchange = async () => {
-  reviewedFile = null;
-  $('roll-review').textContent = '';
-  $('roll-exclusions').hidden = true;
-  $('roll-accept').checked = $('roll-replace-confirm').checked = false;
-  const file = $('roll-file').files[0];
-  rollBusy(Boolean(file));
-  if (!file) return;
+async function pollRoll(view,initial=false,attempt=0) {
+  clearTimeout(pollTimer);
   try {
-    const body = new FormData();
-    body.set('file', file);
-    $('roll-review').textContent = 'Checking workbook…';
-    const result = await window.matdaanAdmin.request('imports/inspect', body);
-    reviewedFile = file;
-    excludedRows = result.excluded || 0;
-    $('roll-review').textContent = result.rows + ' valid voters · ' + result.parts.length + ' parts' +
-      (excludedRows ? ' · ' + excludedRows + ' excluded. Example Excel rows: ' + result.example_rows.join(', ') : '');
-    $('roll-exclusions').hidden = !excludedRows;
+    const response = await fetch('/api/v1/admin/' + rollPath(), {cache:'no-store',signal:AbortSignal.timeout(15000)});
+    if (view !== rollView) return;
+    if (response.status === 404) {
+      rollControls('idle');
+      rollMessage(initial ? 'Choose the replacement workbook to review it.' : rollErrors.preview_missing);
+      if(!initial)syncAfterImport();
+      return;
+    }
+    if (response.status === 401 || response.status === 403) {
+      rollControls('idle'); rollMessage('Sign in as the owner again to check this update.'); return;
+    }
+    if (!response.ok) throw Error();
+    const status = await response.json();
+    if (view !== rollView) return;
+    showRoll(status);
+    if (['reading','writing'].includes(status.phase)) pollTimer=setTimeout(()=>pollRoll(view),2000);
   } catch {
-    $('roll-review').textContent = 'Could not read this workbook. Choose the file again.';
-  } finally { rollBusy(false); }
+    if(view !== rollView)return;
+    if(attempt < 3){
+      rollMessage('Connection interrupted. Reconnecting to the update…');
+      pollTimer=setTimeout(()=>pollRoll(view,false,attempt+1),2500);
+    }else{
+      rollControls('disconnected');
+      rollMessage('Status is unavailable. Check status again before sending another workbook.');
+    }
+  }
+}
+$('cancel-roll').onclick = () => {
+  ++rollView; clearTimeout(pollTimer); $('roll-replace').hidden = true;
+};
+$('roll-retry').onclick = () => pollRoll(rollView);
+for(const id of ['roll-replace-confirm','roll-accept']){
+  $(id).onchange = () => rollControls(preview?.phase);
+}
+$('roll-file').onchange = () => {
+  const file = $('roll-file').files[0];
+  if (!file) return;
+  const view = ++rollView;
+  clearTimeout(pollTimer);
+  preview = null;
+  $('roll-accept').checked = $('roll-replace-confirm').checked = false;
+  if(file.size > 64*1024*1024){rollControls('idle');rollMessage(rollErrors.invalid_upload);return;}
+  rollControls('uploading');
+  progress(0,file.size);
+  rollMessage('Uploading ' + file.name + '…');
+  const body = new FormData();
+  body.set('file',file);
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST','/api/v1/admin/'+rollPath());
+  xhr.timeout = 15*60*1000;
+  xhr.responseType = 'json';
+  xhr.upload.onprogress = e => {
+    if(view !== rollView || !e.lengthComputable) return;
+    progress(e.loaded,e.total);
+    rollMessage('Uploading ' + file.name + ' · ' + Math.floor(100*e.loaded/e.total) + '%');
+  };
+  xhr.onload = () => {
+    if(view !== rollView)return;
+    if(xhr.status===202){showRoll(xhr.response);pollRoll(view);return;}
+    $('roll-file').value = '';
+    rollControls('idle');
+    rollMessage(rollErrors[xhr.response?.error] || (xhr.status===413 ? rollErrors.invalid_upload :
+      'Upload failed (HTTP ' + xhr.status + '). Select the workbook to retry.'));
+  };
+  xhr.onerror = xhr.ontimeout = () => {
+    if(view !== rollView)return;
+    rollControls('disconnected');rollMessage('Upload connection lost. Check status to see whether the server received the file.');
+  };
+  xhr.send(body);
 };
 $('roll-replace').onsubmit = async e => {
   e.preventDefault();
-  if ($('save-roll').disabled || !selectedRoll || reviewedFile !== $('roll-file').files[0]) return;
-  if (!$('roll-replace-confirm').checked || (excludedRows && !$('roll-accept').checked)) {
-    $('roll-review').textContent = 'Confirm the replacement and accept any listed exclusions.';
-    return;
-  }
-  rollBusy(true);
+  if ($('save-roll').disabled || preview?.phase !== 'ready') return;
+  const view=rollView;
+  rollControls('connecting');
+  rollMessage('Starting replacement…');
   try {
-    const body = new FormData();
-    body.set('file', reviewedFile);
-    body.set('constituency_id', selectedRoll._id);
-    body.set('replace_roll', '1');
-    if (excludedRows) body.set('accepted_exclusions', String(excludedRows));
-    $('roll-review').textContent = 'Replacing constituency roll…';
-    const saved = await window.matdaanAdmin.request('imports/workbook', body);
-    reviewedFile = null;
-    $('roll-replace').reset();
-    $('roll-exclusions').hidden = true;
-    $('roll-review').textContent = 'Updated ' + saved.voters + ' voters across ' + saved.parts + ' parts.';
-    syncAfterImport();
-  } catch {
-    $('roll-review').textContent = 'Replacement did not finish. Review the constituency totals before retrying.';
-    syncAfterImport();
-  } finally { rollBusy(false); }
+    await window.matdaanAdmin.request(rollPath()+'/confirm',{id:preview.id,replace:true,accepted_exclusions:preview.excluded});
+    if(view === rollView)pollRoll(view);
+  } catch(error) {
+    if(view !== rollView)return;
+    if(error.status===429){showRoll(preview);rollMessage(rollErrors.worker_busy);return;}
+    pollRoll(view);
+  }
 };
 
 async function refreshSaved() {
