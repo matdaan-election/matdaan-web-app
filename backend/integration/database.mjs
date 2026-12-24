@@ -58,6 +58,35 @@ try{
   assert.equal((await req('client/voter-lookup',{code:issue.code},cookie)).status,422);
   await create('clients/'+client.id+'/access',{action:'disable'});
   assert.equal((await req('client/parts',undefined,cookie)).status,401);
+  const replacement = 'admin/imports/replacement/' + assembly.id;
+  const upload = new FormData();
+  upload.set('file',new Blob(['serial number,voter name\n1,First\n2,Second\n3,\n']),'fixture.csv');
+  const started = await req(replacement,upload,admin);
+  assert.equal(started.status,202);
+  const {id:reviewId} = await started.json();
+  async function waitForPhase(phase){
+    for(let poll=0;poll<150;poll++){
+      const response=await req(replacement,undefined,admin);
+      const state=await response.json();
+      assert.equal(state.id,reviewId);
+      assert.notEqual(state.phase,'failed',state.error);
+      if(state.phase===phase)return state;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    assert.fail('Workbook did not reach '+phase);
+  }
+  const ready=await waitForPhase('ready');
+  assert.equal(ready.excluded,1);
+  assert.equal((await Part.findById(part.id)).total_voters,1);
+  const confirm={id:reviewId,replace:true,accepted_exclusions:0};
+  assert.equal((await req(replacement+'/confirm',confirm,admin)).status,422);
+  confirm.accepted_exclusions=1;
+  assert.equal((await req(replacement+'/confirm',confirm,admin)).status,202);
+  const done=await waitForPhase('done');
+  assert.equal(done.voters,2);
+  assert.equal(done.completed,1);
+  assert.equal((await Part.findById(part.id)).total_voters,2);
+  assert.equal((await req(replacement+'/confirm',confirm,admin)).status,200);
   console.log('Passed isolated session, hierarchy, subscription and transactional import checks');
 }finally{
   if(server)await new Promise(resolve=>server.close(resolve));

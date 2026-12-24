@@ -7,6 +7,7 @@
   <title>Matdaan Admin</title>
   <link rel="stylesheet" href="/assets/matdaan.css">
   <script defer src="/admin/manage.js"></script>
+  <script defer src="/admin/constituency.js"></script>
   <script defer src="/assets/access.js"></script>
 </head>
 <body class="admin-page">
@@ -164,11 +165,12 @@
               <p class="subtitle">Upload a new Excel for this constituency. Replacing the roll removes polling parts and voters omitted from the new workbook.</p>
               <label class="file-drop">New Excel / CSV<input id="roll-file" required type="file" accept=".xlsx,.xls,.csv"></label>
               <p id="roll-review" role="status"></p>
+              <progress id="roll-progress" hidden aria-label="Workbook progress"></progress>
               <label id="roll-exclusions" hidden><input id="roll-accept" type="checkbox"> Import valid rows and omit the listed exceptions</label>
-              <label class="check"><input id="roll-replace-confirm" required type="checkbox"> Remove previous voter data for this constituency and import this file</label>
+              <label class="check" id="roll-confirm-label" hidden><input id="roll-replace-confirm" required type="checkbox"> Remove previous voter data for this constituency and import this file</label>
               <button type="submit" id="save-roll" disabled>Replace constituency roll</button>
-              <button type="button" id="cancel-roll" class="secondary">Cancel</button>
-              <progress id="roll-progress" hidden aria-label="Processing workbook"></progress>
+              <button type="button" id="cancel-roll" class="secondary">Close</button>
+              <button type="button" id="roll-retry" hidden>Check status again</button>
             </form>
 
         </section>
