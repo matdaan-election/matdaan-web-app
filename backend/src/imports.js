@@ -140,6 +140,7 @@ export function importRoutes(){
       const stored=await storedFile(req);dir=stored.dir;
       const requested=String(req.body?.constituency_id??'');
       const constituencyId=/^[a-f0-9]{24}$/.test(requested)?requested:undefined;
+      if(req.body?.replace_roll==='1' && !constituencyId)throw bad();
       const cityId=/^[a-f0-9]{24}$/.test(String(req.body?.city_id??''))?req.body.city_id:undefined;
       let assembly=null;
       const summary=await inspectFile(stored.path,stored.fmt,'partition');
@@ -156,7 +157,7 @@ export function importRoutes(){
         for(const group of summary.parts){
           const partNo=group.part_no;
           const station={
-            polling_station_name:group.name||(summary.parts.length===1 && summary.polling_station_name)||('Part '+partNo),
+            polling_station_name:group.name||group.workbook_summary?.station||(summary.parts.length===1 && summary.polling_station_name)||('Part '+partNo),
             polling_station_address:group.address||(summary.parts.length===1 && summary.polling_station_address)||''
           };
           const source=join(dir,'part-'+group.source_part+'.jsonl');

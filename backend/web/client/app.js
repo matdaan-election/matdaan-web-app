@@ -624,7 +624,8 @@ $('gate').onsubmit = async event => {
   button.disabled = true;
   message('');
   try {
-    await api('/auth/login', {key: $('key').value.trim(), password: $('password').value});
+    await api('/auth/login', {key: $('key').value.trim(), ...(accessLink ? {access:accessLink} : {})});
+    accessLink = null;
     onlineSession = true;
     $('sync').textContent = 'Downloading the voter directory…';
     try {
@@ -636,7 +637,7 @@ $('gate').onsubmit = async event => {
     watchSession();
     $('gate').reset();
   } catch (error) {
-    message(error.status === 401 || error.status === 400 ? 'The key or password could not be verified.' : 'Sign-in could not be completed. Try again.');
+    message(error.status === 401 || error.status === 400 ? 'Open your private client link and enter its four-digit key.' : 'Sign-in could not be completed. Try again.');
   } finally { button.disabled = false; }
 };
 function network() {
@@ -648,11 +649,11 @@ window.addEventListener('online', network);
 window.addEventListener('offline', network);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 const incoming = new URL(location.href);
-const supplied = new URLSearchParams(incoming.hash.slice(1)).get('key') || incoming.searchParams.get('key');
+let accessLink = new URLSearchParams(incoming.hash.slice(1)).get('access');
 if (incoming.search || incoming.hash) history.replaceState(null, '', location.pathname);
-if (supplied) $('key').value = supplied;
 network();
 readPack().then(async saved => {
+  if (accessLink) { showGate(); return; }
   if (usable(saved)) { pack = saved; records = saved.records; showDirectory(saved); }
   try {
     await api('/session');

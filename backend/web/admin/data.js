@@ -71,9 +71,86 @@ function renderSaved(items) {
   for (const row of items) {
     const line = document.createElement('p');
     line.textContent = [row.name_hi || row.name_en, 'AC ' + row.ac_number, row.city, row.state, row.voters + ' voters'].filter(Boolean).join(' · ');
+    const update = document.createElement('button');
+    update.type = 'button';
+    update.className = 'secondary';
+    update.textContent = 'Update workbook';
+    update.addEventListener('click', () => openRoll(row));
+    line.append(' ', update);
     board.append(line);
   }
 }
+
+let selectedRoll;
+let reviewedFile;
+let excludedRows = 0;
+function openRoll(row) {
+  if (!$('roll-progress').hidden) return;
+  selectedRoll = row;
+  reviewedFile = null;
+  excludedRows = 0;
+  $('roll-replace').reset();
+  $('roll-replace').hidden = false;
+  $('roll-exclusions').hidden = true;
+  $('roll-review').textContent = '';
+  $('roll-heading').textContent = 'Update workbook · ' + [row.name_hi || row.name_en, 'AC ' + row.ac_number, row.city].join(' · ');
+  $('save-roll').disabled = true;
+  $('roll-file').focus();
+}
+function rollBusy(busy) {
+  $('roll-progress').hidden = !busy;
+  $('roll-file').disabled = $('cancel-roll').disabled = busy;
+  $('save-roll').disabled = busy || !reviewedFile;
+}
+$('cancel-roll').onclick = () => { $('roll-replace').hidden = true; };
+$('roll-file').onchange = async () => {
+  reviewedFile = null;
+  $('roll-review').textContent = '';
+  $('roll-exclusions').hidden = true;
+  $('roll-accept').checked = $('roll-replace-confirm').checked = false;
+  const file = $('roll-file').files[0];
+  rollBusy(Boolean(file));
+  if (!file) return;
+  try {
+    const body = new FormData();
+    body.set('file', file);
+    $('roll-review').textContent = 'Checking workbook…';
+    const result = await window.matdaanAdmin.request('imports/inspect', body);
+    reviewedFile = file;
+    excludedRows = result.excluded || 0;
+    $('roll-review').textContent = result.rows + ' valid voters · ' + result.parts.length + ' parts' +
+      (excludedRows ? ' · ' + excludedRows + ' excluded. Example Excel rows: ' + result.example_rows.join(', ') : '');
+    $('roll-exclusions').hidden = !excludedRows;
+  } catch {
+    $('roll-review').textContent = 'Could not read this workbook. Choose the file again.';
+  } finally { rollBusy(false); }
+};
+$('roll-replace').onsubmit = async e => {
+  e.preventDefault();
+  if ($('save-roll').disabled || !selectedRoll || reviewedFile !== $('roll-file').files[0]) return;
+  if (!$('roll-replace-confirm').checked || (excludedRows && !$('roll-accept').checked)) {
+    $('roll-review').textContent = 'Confirm the replacement and accept any listed exclusions.';
+    return;
+  }
+  rollBusy(true);
+  try {
+    const body = new FormData();
+    body.set('file', reviewedFile);
+    body.set('constituency_id', selectedRoll._id);
+    body.set('replace_roll', '1');
+    if (excludedRows) body.set('accepted_exclusions', String(excludedRows));
+    $('roll-review').textContent = 'Replacing constituency roll…';
+    const saved = await window.matdaanAdmin.request('imports/workbook', body);
+    reviewedFile = null;
+    $('roll-replace').reset();
+    $('roll-exclusions').hidden = true;
+    $('roll-review').textContent = 'Updated ' + saved.voters + ' voters across ' + saved.parts + ' parts.';
+    syncAfterImport();
+  } catch {
+    $('roll-review').textContent = 'Replacement did not finish. Review the constituency totals before retrying.';
+    syncAfterImport();
+  } finally { rollBusy(false); }
+};
 
 async function refreshSaved() {
   if (!window.matdaanAdmin?.request) return;

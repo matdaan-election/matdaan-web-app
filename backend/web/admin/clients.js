@@ -1,7 +1,7 @@
+(() => {
 const $ = id => document.getElementById(id);
 const editor = $('client-editor');
 const known = new Map();
-let suggestTimer = 0;
 let constituencyTicket = 0;
 
 async function request(path, body) {
@@ -70,8 +70,12 @@ function card(client) {
   actions.append(
     button(client.is_enabled ? 'Disable' : 'Enable', client.is_enabled ? 'ghost' : '', () => setEnabled(client)),
     button('Edit', 'secondary', () => openEditor('edit', client)),
-    button('Clone', 'secondary', () => openEditor('clone', client))
+    button('Clone', 'secondary', () => openEditor('clone', client)),
+    button('Delete', 'ghost', () => removeClient(client))
   );
+  if (client.access_url) actions.append(button('Copy access details', 'secondary', async () => {
+    await navigator.clipboard.writeText(client.access_url + '\nKey: ' + client.subscription_key);
+  }));
   article.append(actions);
   return article;
 }
@@ -81,7 +85,7 @@ function button(text, kind, run) {
   el.type = 'button';
   el.textContent = text;
   if (kind) el.className = kind;
-  el.onclick = () => run().catch(fail);
+  el.onclick = async () => { try { await run(); } catch { fail(); } };
   return el;
 }
 
@@ -92,20 +96,13 @@ async function setEnabled(client) {
   await loadClients();
 }
 
-async function generateSecrets() {
-  const constituency = editor.dataset.mode === 'clone'
-    ? editor.dataset.constituency
-  : $('constituency').selectedOptions[0]?.dataset.name;
-  const clientName = $('client-name').value.trim();
-  if (!constituency || !clientName) return;
-  const suggestion = await request('keys/suggest', {constituency, client_name: clientName});
-  $('client-key').value = suggestion.key;
-  if (editor.dataset.mode === 'add' || editor.dataset.mode === 'clone') $('client-password').value = suggestion.password;
-}
-
-function scheduleSecrets() {
-  clearTimeout(suggestTimer);
-  suggestTimer = setTimeout(() => generateSecrets().catch(() => {}), 300);
+async function removeClient(client) {
+  const name = client.client_name || 'this client';
+  if (!confirm('Delete ' + name + '? The constituency and its voter roll stay. Only this client login is removed.')) return;
+  await request('clients/' + client._id + '/delete', {});
+  if (editor.dataset.id === client._id) editor.hidden = true;
+  note(name + ' deleted. Constituency data was kept.');
+  await loadClients();
 }
 
 function openEditor(mode, client) {
@@ -115,6 +112,7 @@ function openEditor(mode, client) {
   editor.dataset.constituency = client?.constituency?.name_en || client?.constituency?.name_hi || '';
   $('client-form').reset();
   $('banner-preview').hidden = true;
+  $('credential-tools').hidden = mode !== 'edit';
   $('client-expiry').value = client?.expires_at?.slice(0, 10) || defaultExpiry();
   $('client-name').value = client?.client_name || '';
   $('client-header').value = client?.campaign_title || '';
@@ -127,8 +125,6 @@ function openEditor(mode, client) {
   if (client?.vidhan_sabha_id) $('constituency').value = client.vidhan_sabha_id;
   if (mode === 'edit') {
     $('client-key').value = client.subscription_key || '';
-    $('client-password').value = '';
-    $('client-password').placeholder = '';
     if (client.adv_banner_enabled) {
       $('banner-preview').hidden = false;
       $('banner-preview').src = '/api/v1/admin/clients/' + client._id + '/media/banner';
@@ -136,7 +132,8 @@ function openEditor(mode, client) {
   }
   note('');
   editor.scrollIntoView({behavior: 'smooth', block: 'start'});
-  if (mode !== 'edit') scheduleSecrets();
+  $('client-key').placeholder = 'Assigned when saved';
+  editor.dataset.rotate = '';
 }
 
 async function uploadBanner(clientId, file) {
@@ -152,11 +149,14 @@ async function uploadBanner(clientId, file) {
 $('add-client').onclick = () => openEditor('add');
 $('cancel-client').onclick = () => { editor.hidden = true; note(''); };
 $('copy-result').onclick = async () => {
-  const text = [$('result-key').textContent, $('result-password').textContent].filter(Boolean).join('\n');
+  const text = $('result-link').textContent + '\n' + $('result-key').textContent;
   if (text) await navigator.clipboard.writeText(text);
 };
-$('client-name').addEventListener('input', scheduleSecrets);
-$('constituency').onchange = scheduleSecrets;
+$('regen-key').onclick = () => {
+  editor.dataset.rotate = 'yes';
+  $('client-key').value = '';
+  note('Save to issue a new four-digit key.');
+};
 $('banner-file').onchange = () => {
   const file = $('banner-file').files[0];
   const img = $('banner-preview');
@@ -168,26 +168,23 @@ $('banner-file').onchange = () => {
 $('client-form').onsubmit = async e => {
   e.preventDefault();
   const save = $('save-client');
+  if (save.disabled) return;
   save.disabled = true;
   note('Saving…');
   try {
     const mode = editor.dataset.mode || 'add';
-    if ((mode === 'add' || mode === 'clone') && (!$('client-key').value.trim() || !$('client-password').value.trim())) await generateSecrets();
     const parent = $('constituency').value;
     if (mode !== 'clone' && !parent) throw new Error('422');
     const payload = {
       client_name: $('client-name').value.trim(),
       expires_at: endOfDay($('client-expiry').value),
       campaign_title: $('client-header').value.trim(),
-      helpline: $('client-helpline').value.trim(),
-      subscription_key: $('client-key').value.trim(),
-      password: $('client-password').value
+      helpline: $('client-helpline').value.trim()
     };
     const original = known.get(editor.dataset.id);
     let result;
     if (mode === 'edit') {
-      if (!payload.password) delete payload.password;
-      if (payload.subscription_key === original?.subscription_key) delete payload.subscription_key;
+      if (editor.dataset.rotate) payload.rotate_key = true;
       if (parent && String(original?.vidhan_sabha_id || '') !== String(parent)) payload.parent = parent;
       result = await request('clients/' + editor.dataset.id + '/profile', payload);
     } else if (mode === 'clone') {
@@ -197,16 +194,16 @@ $('client-form').onsubmit = async e => {
     }
     const clientId = result.id || editor.dataset.id;
     if ($('banner-file').files[0]) await uploadBanner(clientId, $('banner-file').files[0]);
-    if (result.key || result.password) {
+    if (result.key) {
       $('client-result').hidden = false;
-      $('result-key').textContent = 'Key: ' + (result.key || payload.subscription_key);
-      $('result-password').textContent = result.password ? 'Password: ' + result.password : '';
+      $('result-key').textContent = 'Key: ' + result.key;
+      $('result-link').textContent = result.access_url;
     }
     editor.hidden = true;
     note('');
     await loadClients();
-  } catch {
-    fail();
+  } catch (error) {
+    note(error.payload?.error === 'key_pool_full' ? 'All 10,000 four-digit keys are assigned.' : 'Request failed. Check the form and try again.');
   } finally {
     save.disabled = false;
   }
@@ -226,3 +223,4 @@ document.addEventListener('matdaan-clear', () => {
   $('client-result').hidden = true;
   known.clear();
 });
+})();

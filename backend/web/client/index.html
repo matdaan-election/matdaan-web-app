@@ -38,9 +38,8 @@
     <form id="gate" class="gate-card card">
       <div class="gate-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 7a2 2 0 0 1 2 2m4 0a6 6 0 0 1-7.7 5.7L11 17H9v2H7v2H4a1 1 0 0 1-1-1v-2.6l6.3-6.4A6 6 0 1 1 21 9Z"/></svg></div>
       <h2>Activate your subscription</h2>
-      <p class="subtitle">Enter the subscription key and password from your administrator.</p>
-      <label>Subscription key<input id="key" required name="key" autocomplete="off" spellcheck="false"></label>
-      <label>Password<input id="password" required name="password" type="password" minlength="8" autocomplete="current-password"></label>
+      <p class="subtitle">Open the private link from your administrator and enter your four-digit key.</p>
+      <label>Subscription key<input id="key" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required name="key" autocomplete="off" spellcheck="false"></label>
       <button>Activate &amp; enter →</button>
       <button id="offline-entry" class="secondary" type="button" hidden>Open saved directory</button>
     </form>

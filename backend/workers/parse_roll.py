@@ -317,6 +317,11 @@ def workbook_totals(path, parts):
                     if row[family_col] not in (None, ""):
                         counts["families"] += 1
                 else:
+                    for header, field in (("फाइल का नाम", "source_file"), ("मतदान केंद्र (Polling Station)", "station")):
+                        if header in indices:
+                            value = row[indices[header]]
+                            if isinstance(value, str) and 0 < len(value.strip()) <= 512:
+                                counts[field] = value.strip()
                     for header, field in SUMMARY_COLUMNS.items():
                         if header in indices:
                             value = row[indices[header]]
