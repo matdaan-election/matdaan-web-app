@@ -6,8 +6,7 @@ import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import {z} from 'zod';
 import {State,City,Assembly,Part,Client,Admin,Audit,ImportJob,Asset,ClientSession,SlipGrant} from './models.js';
-import {token,digest} from './security.js';
-import {subscriptionKey,clientPassword,keyPattern} from './credentials.js';
+import {clientCredentials} from './credentials.js';
 const id=z.string().regex(/^[a-f0-9]{24}$/), label=z.string().trim().min(1).max(200);
 const common={name_en:label,name_hi:label};
 const hierarchy=[
@@ -24,14 +23,21 @@ function ancestry(parent,parentKey){
   return out;
 }
 async function mutate(req,res,action,work){
-  const result=await mongoose.connection.transaction(async session=>{
-    const {target,body}=await work(session);
-    await Audit.create([{actor_id:req.account._id,action,target_id:target}],{session});
-    return body;
-  });
-  res.json(result);
+  for(let attempt=0; ; attempt++){
+    try {
+      const result=await mongoose.connection.transaction(async session=>{
+        const {target,body}=await work(session);
+        await Audit.create([{actor_id:req.account._id,action,target_id:target}],{session});
+        return body;
+      });
+      return res.json(result);
+    } catch(error) {
+      const keyConflict = error.code===11000 && (error.keyPattern?.subscription_key || error.keyPattern?.subscription_key_hash);
+      if(!keyConflict || attempt>=4)throw error;
+    }
+  }
 }
-export function management(){
+export function management(clientOrigin){
   const router=express.Router();
   router.post('/auth/password',async(req,res)=>{
     const input=z.strictObject({current:z.string().max(72),password:z.string().min(16).max(72)}).parse(req.body);
@@ -48,32 +54,26 @@ export function management(){
   router.use((req,res,next)=>req.account.role==='owner'?next():res.sendStatus(403));
   router.post('/voters/slip-grants',issueSlipCode);
   router.post('/media',express.json({limit:'1500kb'}),saveImage);
-  function istDayStart(now=new Date()){
-    const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
-    return new Date(`${day}T00:00:00+05:30`);
-  }
-  async function nextKey(constituency,clientName,session){
-    const count=Client.countDocuments({created_at:{$gte:istDayStart()}});
-    const issued=await (session?count.session(session):count);
-    for(let seq=issued+1;seq<issued+40;seq++){
-      const key=subscriptionKey(constituency,clientName,new Date(),seq);
-      const existing=Client.exists({$or:[{subscription_key:key},{subscription_key_hash:digest(key)}]});
-      if(!await (session?existing.session(session):existing))return key;
-    }
-    reject();
+  const accessUrl = access => clientOrigin + '/#access=' + access;
+  async function issueKey(session) {
+    const used = await Client.distinct('subscription_key', {}, {session});
+    return clientCredentials(used);
   }
   function future(value){
     const date=new Date(value);
     if(Number.isNaN(date.getTime())||date<=new Date())reject();
     return date;
   }
-  const details={client_name:label,expires_at:z.iso.datetime(),campaign_title:z.string().trim().max(200).optional(),helpline:z.string().trim().max(40).optional(),subscription_key:z.string().trim().min(6).max(40).optional(),password:z.string().min(8).max(72).optional()};
+  const details={client_name:label,expires_at:z.iso.datetime(),campaign_title:z.string().trim().max(200).optional(),helpline:z.string().trim().max(40).optional()};
   async function buildClient(session,assembly,input){
-    const key=input.subscription_key?.trim().toUpperCase()||await nextKey(assembly.name_en||assembly.name_hi,input.client_name,session);
-    if(!keyPattern.test(key)||(input.password&&Buffer.byteLength(input.password)>72))reject();
-    const password=input.password||clientPassword();
-    const [doc]=await Client.create([{...ancestry(assembly,'vidhan_sabha_id'),client_name:input.client_name,expires_at:future(input.expires_at),campaign_title:input.campaign_title||'',helpline:input.helpline||'',part_access_mode:'all',assigned_part_ids:[],is_enabled:true,subscription_key:key,subscription_key_prefix:key.slice(0,8),subscription_key_hash:digest(key),password_hash:await bcrypt.hash(password,12)}],{session});
-    return {doc,key,password};
+    const keys = await issueKey(session);
+    const [doc] = await Client.create([{
+      ...ancestry(assembly,'vidhan_sabha_id'), ...keys,
+      client_name:input.client_name, expires_at:future(input.expires_at),
+      campaign_title:input.campaign_title||'', helpline:input.helpline||'',
+      part_access_mode:'all', assigned_part_ids:[], is_enabled:true
+    }],{session});
+    return {doc,key:keys.subscription_key,access_url:accessUrl(keys.access_token)};
   }
   router.get('/constituencies',async(req,res)=>{
     const rows=await Assembly.find({is_active:true}).select('name_en name_hi ac_number state_id city_id').sort({name_en:1}).limit(500).lean();
@@ -88,16 +88,12 @@ export function management(){
       return {_id:row._id,name_en:row.name_en,name_hi:row.name_hi,ac_number:row.ac_number,state:stateName.get(String(row.state_id))||'',city:cityName.get(String(row.city_id))||'',parts:stat?.parts??0,voters:stat?.voters??0};
     })});
   });
-  router.post('/keys/suggest',async(req,res)=>{
-    const input=z.strictObject({constituency:label,client_name:label}).parse(req.body);
-    res.json({key:await nextKey(input.constituency,input.client_name),password:clientPassword()});
-  });
   router.get('/clients',async(req,res)=>{
     const {after}=z.strictObject({after:id.optional()}).parse(req.query);
-    const rows=await Client.find(after?{_id:{$gt:after}}:{}).select('client_name is_enabled expires_at subscription_key vidhan_sabha_id campaign_title helpline adv_banner_enabled').sort({_id:1}).limit(101).lean();
+    const rows=await Client.find(after?{_id:{$gt:after}}:{}).select('client_name is_enabled expires_at subscription_key access_token vidhan_sabha_id campaign_title helpline adv_banner_enabled').sort({_id:1}).limit(101).lean();
     const assemblies=await Assembly.find({_id:{$in:rows.map(row=>row.vidhan_sabha_id)}}).select('name_en name_hi ac_number').lean();
     const byId=new Map(assemblies.map(row=>[String(row._id),row]));
-    res.json({items:rows.slice(0,100).map(row=>({...row,constituency:byId.get(String(row.vidhan_sabha_id))||null})),next:rows.length>100?rows[99]._id:null});
+    res.json({items:rows.slice(0,100).map(({access_token,...row})=>({...row,access_url:access_token?accessUrl(access_token):null,constituency:byId.get(String(row.vidhan_sabha_id))||null})),next:rows.length>100?rows[99]._id:null});
   });
   router.get('/clients/:id/media/:kind',async(req,res)=>{
     const clientId=id.parse(req.params.id);
@@ -165,23 +161,19 @@ export function management(){
     await mutate(req,res,'client.create',async session=>{
       const assembly=await Assembly.findOne({_id:parent,is_active:true}).session(session);
       if(!assembly)reject();
-      const {doc,key,password}=await buildClient(session,assembly,data);
-      return {target:doc._id,body:{id:doc._id,key,password}};
+      const {doc,key,access_url}=await buildClient(session,assembly,data);
+      return {target:doc._id,body:{id:doc._id,key,access_url}};
     });
   });
   router.post('/clients/:id/profile',async(req,res)=>{
     const clientId=id.parse(req.params.id);
-    const input=z.strictObject({client_name:label.optional(),campaign_title:z.string().trim().max(200).optional(),helpline:z.string().trim().max(40).optional(),expires_at:z.iso.datetime().optional(),subscription_key:z.string().trim().min(6).max(40).optional(),password:z.string().min(8).max(72).optional(),parent:id.optional()}).parse(req.body);
+    const input=z.strictObject({client_name:label.optional(),campaign_title:z.string().trim().max(200).optional(),helpline:z.string().trim().max(40).optional(),expires_at:z.iso.datetime().optional(),rotate_key:z.boolean().optional(),parent:id.optional()}).parse(req.body);
     if(input.expires_at)future(input.expires_at);
-    const key=input.subscription_key?.trim().toUpperCase();
-    if(key&&!keyPattern.test(key)||input.password&&Buffer.byteLength(input.password)>72)reject();
-    const password_hash=input.password?await bcrypt.hash(input.password,12):null;
     await mutate(req,res,'client.profile',async session=>{
       const $set={};
       for(const field of ['client_name','campaign_title','helpline'])if(input[field]!==undefined)$set[field]=input[field];
       if(input.expires_at)$set.expires_at=new Date(input.expires_at);
-      if(key)Object.assign($set,{subscription_key:key,subscription_key_hash:digest(key),subscription_key_prefix:key.slice(0,8)});
-      if(password_hash)$set.password_hash=password_hash;
+      if(input.rotate_key)Object.assign($set,await issueKey(session));
       if(input.parent){
         const assembly=await Assembly.findOne({_id:input.parent,is_active:true}).session(session);
         if(!assembly)reject();
@@ -189,10 +181,10 @@ export function management(){
       }
       if(!Object.keys($set).length)reject();
       const update={$set};
-      if(key||password_hash||input.parent)update.$inc={session_version:1};
+      if(input.rotate_key||input.parent)update.$inc={session_version:1};
       const result=await Client.updateOne({_id:clientId},update,{session});
       if(!result.matchedCount)reject();
-      return {target:clientId,body:{updated:true,id:clientId,...(key?{key}:{}),...(input.password?{password:input.password}:{})}};
+      return {target:clientId,body:{updated:true,id:clientId,...(input.rotate_key?{key:$set.subscription_key,access_url:accessUrl($set.access_token)}:{})}};
     });
   });
   router.post('/clients/:id/clone',async(req,res)=>{
@@ -202,22 +194,21 @@ export function management(){
       const source=await Client.findById(sourceId).session(session);
       const assembly=source?await Assembly.findById(source.vidhan_sabha_id).session(session):null;
       if(!assembly)reject();
-      const {doc,key,password}=await buildClient(session,assembly,input);
+      const {doc,key,access_url}=await buildClient(session,assembly,input);
       const assets=await Asset.find({client_id:source._id}).session(session);
       if(assets.length)await Asset.create(assets.map(asset=>({client_id:doc._id,kind:asset.kind,bytes:asset.bytes})),{session});
       if(source.adv_banner_url||source.logo_url)await Client.updateOne({_id:doc._id},{$set:{adv_banner_enabled:Boolean(source.adv_banner_enabled),adv_banner_url:source.adv_banner_url,logo_url:source.logo_url}},{session});
-      return {target:doc._id,body:{id:doc._id,key,password}};
+      return {target:doc._id,body:{id:doc._id,key,access_url}};
     });
   });
   router.post('/clients/:id/access',async(req,res)=>{
     const clientId=id.parse(req.params.id);
     const {action}=z.strictObject({action:z.enum(['rotate','disable','enable'])}).parse(req.body);
-    const key=action==='rotate'?token():null;
     await mutate(req,res,'client.'+action,async session=>{
-      const update=key?{subscription_key_hash:digest(key),subscription_key_prefix:key.slice(0,8)}:{is_enabled:action==='enable'};
+      const update=action==='rotate'?await issueKey(session):{is_enabled:action==='enable'};
       const result=await Client.updateOne({_id:clientId},{$set:update,$inc:{session_version:1}},{session});
       if(!result.matchedCount)reject();
-      return {target:clientId,body:key?{key}:{updated:true}};
+      return {target:clientId,body:action==='rotate'?{key:update.subscription_key,access_url:accessUrl(update.access_token)}:{updated:true}};
     });
   });
   router.post('/clients/:id/delete',async(req,res)=>{

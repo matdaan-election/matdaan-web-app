@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {letters, stamp, subscriptionKey, keyPattern} from '../src/credentials.js';
-test('subscription key uses constituency, ist date and client name', () => {
-  const date = new Date('2026-12-08T06:30:00.000Z');
-  assert.equal(stamp(date, 1), '01081226');
-  assert.equal(subscriptionKey('Maharajpur', 'Satish Kumar', date, 1), 'MAH-01081226-SAT');
-  assert.equal(letters('सतीश'), 'STS');
-  assert.match(subscriptionKey('Maharajpur', 'Satish', date, 1), keyPattern);
+import {unusedKey, keyPattern} from '../src/credentials.js';
+
+test('allocate a free four-digit string, including leading zeros', () => {
+  const keys = Array.from({length:10000}, (_, n) => String(n).padStart(4, '0'));
+  assert.match(unusedKey([]), keyPattern);
+  assert.equal(unusedKey(keys.slice(1)), '0000');
+  assert.throws(() => unusedKey(keys), {publicError:'key_pool_full'});
 });

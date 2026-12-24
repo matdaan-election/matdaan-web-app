@@ -30,9 +30,12 @@ try{
   const city=await create('cities',{...names,parent:state.id});
   const assembly=await create('vidhan-sabhas',{...names,parent:city.id,ac_number:1,revision_year:2027});
   const part=await create('parts',{parent:assembly.id,part_no:1,polling_station_name:'Test',polling_station_address:'Test'});
-  const client=await create('clients',{client_name:'Test',parent:assembly.id,part_access_mode:'assigned',assigned_part_ids:[part.id],expires_at:new Date(Date.now()+60000).toISOString()});
-  const login2=await req('client/auth/login',{key:client.key});
-  assert.equal(login2.status,200);const cookie=login2.headers.get('set-cookie').split(';')[0];
+  const client=await create('clients',{client_name:'Test',parent:assembly.id,expires_at:new Date(Date.now()+60000).toISOString()});
+  assert.match(client.key, /^\d{4}$/);
+  const access = new URLSearchParams(new URL(client.access_url).hash.slice(1)).get('access');
+  assert.equal((await req('client/auth/login',{key:client.key})).status,401);
+  const login2=await req('client/auth/login',{key:client.key,access});
+  assert.equal(login2.status,200);const cookie=login2.headers.getSetCookie().find(c=>c.startsWith('__Host-matdaan-client=')).split(';')[0];
   assert.equal((await (await req('client/parts',undefined,cookie)).json()).items.length,1);
   const stage=async(csv)=>{
     const body=new FormData();body.set('assembly',assembly.id);body.set('part_no','1');body.set('mode','replace');body.set('file',new Blob([csv],{type:'text/csv'}),'test.csv');

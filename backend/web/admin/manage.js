@@ -281,9 +281,86 @@ function renderSaved(items) {
   for (const row of items) {
     const line = document.createElement('p');
     line.textContent = [row.name_hi || row.name_en, 'AC ' + row.ac_number, row.city, row.state, row.voters + ' voters'].filter(Boolean).join(' · ');
+    const update = document.createElement('button');
+    update.type = 'button';
+    update.className = 'secondary';
+    update.textContent = 'Update workbook';
+    update.addEventListener('click', () => openRoll(row));
+    line.append(' ', update);
     board.append(line);
   }
 }
+
+let selectedRoll;
+let reviewedFile;
+let excludedRows = 0;
+function openRoll(row) {
+  if (!$('roll-progress').hidden) return;
+  selectedRoll = row;
+  reviewedFile = null;
+  excludedRows = 0;
+  $('roll-replace').reset();
+  $('roll-replace').hidden = false;
+  $('roll-exclusions').hidden = true;
+  $('roll-review').textContent = '';
+  $('roll-heading').textContent = 'Update workbook · ' + [row.name_hi || row.name_en, 'AC ' + row.ac_number, row.city].join(' · ');
+  $('save-roll').disabled = true;
+  $('roll-file').focus();
+}
+function rollBusy(busy) {
+  $('roll-progress').hidden = !busy;
+  $('roll-file').disabled = $('cancel-roll').disabled = busy;
+  $('save-roll').disabled = busy || !reviewedFile;
+}
+$('cancel-roll').onclick = () => { $('roll-replace').hidden = true; };
+$('roll-file').onchange = async () => {
+  reviewedFile = null;
+  $('roll-review').textContent = '';
+  $('roll-exclusions').hidden = true;
+  $('roll-accept').checked = $('roll-replace-confirm').checked = false;
+  const file = $('roll-file').files[0];
+  rollBusy(Boolean(file));
+  if (!file) return;
+  try {
+    const body = new FormData();
+    body.set('file', file);
+    $('roll-review').textContent = 'Checking workbook…';
+    const result = await window.matdaanAdmin.request('imports/inspect', body);
+    reviewedFile = file;
+    excludedRows = result.excluded || 0;
+    $('roll-review').textContent = result.rows + ' valid voters · ' + result.parts.length + ' parts' +
+      (excludedRows ? ' · ' + excludedRows + ' excluded. Example Excel rows: ' + result.example_rows.join(', ') : '');
+    $('roll-exclusions').hidden = !excludedRows;
+  } catch {
+    $('roll-review').textContent = 'Could not read this workbook. Choose the file again.';
+  } finally { rollBusy(false); }
+};
+$('roll-replace').onsubmit = async e => {
+  e.preventDefault();
+  if ($('save-roll').disabled || !selectedRoll || reviewedFile !== $('roll-file').files[0]) return;
+  if (!$('roll-replace-confirm').checked || (excludedRows && !$('roll-accept').checked)) {
+    $('roll-review').textContent = 'Confirm the replacement and accept any listed exclusions.';
+    return;
+  }
+  rollBusy(true);
+  try {
+    const body = new FormData();
+    body.set('file', reviewedFile);
+    body.set('constituency_id', selectedRoll._id);
+    body.set('replace_roll', '1');
+    if (excludedRows) body.set('accepted_exclusions', String(excludedRows));
+    $('roll-review').textContent = 'Replacing constituency roll…';
+    const saved = await window.matdaanAdmin.request('imports/workbook', body);
+    reviewedFile = null;
+    $('roll-replace').reset();
+    $('roll-exclusions').hidden = true;
+    $('roll-review').textContent = 'Updated ' + saved.voters + ' voters across ' + saved.parts + ' parts.';
+    syncAfterImport();
+  } catch {
+    $('roll-review').textContent = 'Replacement did not finish. Review the constituency totals before retrying.';
+    syncAfterImport();
+  } finally { rollBusy(false); }
+};
 
 async function refreshSaved() {
   if (!window.matdaanAdmin?.request) return;
@@ -407,7 +484,6 @@ document.addEventListener('matdaan-auth', () => initDataTab().catch(fail));
 const $ = id => document.getElementById(id);
 const editor = $('client-editor');
 const known = new Map();
-let suggestTimer = 0;
 let constituencyTicket = 0;
 
 async function request(path, body) {
@@ -479,6 +555,9 @@ function card(client) {
     button('Clone', 'secondary', () => openEditor('clone', client)),
     button('Delete', 'ghost', () => removeClient(client))
   );
+  if (client.access_url) actions.append(button('Copy access details', 'secondary', async () => {
+    await navigator.clipboard.writeText(client.access_url + '\nKey: ' + client.subscription_key);
+  }));
   article.append(actions);
   return article;
 }
@@ -488,7 +567,7 @@ function button(text, kind, run) {
   el.type = 'button';
   el.textContent = text;
   if (kind) el.className = kind;
-  el.onclick = () => run().catch(fail);
+  el.onclick = async () => { try { await run(); } catch { fail(); } };
   return el;
 }
 
@@ -508,29 +587,6 @@ async function removeClient(client) {
   await loadClients();
 }
 
-function newPassword() {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
-  const bytes = crypto.getRandomValues(new Uint8Array(10));
-  return [...bytes].map(byte => alphabet[byte % alphabet.length]).join('');
-}
-
-async function generateSecrets() {
-  const constituency = editor.dataset.mode === 'clone'
-    ? editor.dataset.constituency
-  : $('constituency').selectedOptions[0]?.dataset.name;
-  const clientName = $('client-name').value.trim();
-  if (!constituency || !clientName) return;
-  const suggestion = await request('keys/suggest', {constituency, client_name: clientName});
-  $('client-key').value = suggestion.key;
-  if (editor.dataset.mode === 'add' || editor.dataset.mode === 'clone') $('client-password').value = suggestion.password;
-}
-
-function scheduleSecrets() {
-  if (editor.dataset.mode === 'edit') return;
-  clearTimeout(suggestTimer);
-  suggestTimer = setTimeout(() => generateSecrets().catch(() => {}), 300);
-}
-
 function openEditor(mode, client) {
   editor.hidden = false;
   editor.dataset.mode = mode;
@@ -538,13 +594,7 @@ function openEditor(mode, client) {
   editor.dataset.constituency = client?.constituency?.name_en || client?.constituency?.name_hi || '';
   $('client-form').reset();
   $('banner-preview').hidden = true;
-  $('roll-file').value = '';
-  $('roll-review').textContent = '';
-  $('roll-exclusions').hidden = true;
-  $('roll-accept').checked = false;
   $('credential-tools').hidden = mode !== 'edit';
-  $('roll-replace').hidden = mode !== 'edit';
-  $('client-password').readOnly = mode !== 'edit';
   $('client-expiry').value = client?.expires_at?.slice(0, 10) || defaultExpiry();
   $('client-name').value = client?.client_name || '';
   $('client-header').value = client?.campaign_title || '';
@@ -557,8 +607,6 @@ function openEditor(mode, client) {
   if (client?.vidhan_sabha_id) $('constituency').value = client.vidhan_sabha_id;
   if (mode === 'edit') {
     $('client-key').value = client.subscription_key || '';
-    $('client-password').value = '';
-    $('client-password').placeholder = '';
     if (client.adv_banner_enabled) {
       $('banner-preview').hidden = false;
       $('banner-preview').src = '/api/v1/admin/clients/' + client._id + '/media/banner';
@@ -566,7 +614,8 @@ function openEditor(mode, client) {
   }
   note('');
   editor.scrollIntoView({behavior: 'smooth', block: 'start'});
-  if (mode !== 'edit') scheduleSecrets();
+  $('client-key').placeholder = 'Assigned when saved';
+  editor.dataset.rotate = '';
 }
 
 async function uploadBanner(clientId, file) {
@@ -582,24 +631,14 @@ async function uploadBanner(clientId, file) {
 $('add-client').onclick = () => openEditor('add');
 $('cancel-client').onclick = () => { editor.hidden = true; note(''); };
 $('copy-result').onclick = async () => {
-  const text = [$('result-key').textContent, $('result-password').textContent].filter(Boolean).join('\n');
+  const text = $('result-link').textContent + '\n' + $('result-key').textContent;
   if (text) await navigator.clipboard.writeText(text);
 };
-$('regen-key').onclick = async () => {
-  const constituency = $('constituency').selectedOptions[0]?.dataset.name || editor.dataset.constituency;
-  const clientName = $('client-name').value.trim();
-  if (!constituency || !clientName) { note('Client name and constituency are required to regenerate the key.'); return; }
-  const suggestion = await request('keys/suggest', {constituency, client_name: clientName});
-  $('client-key').value = suggestion.key;
-  note('New subscription key is in the form. Save the client to store it.');
+$('regen-key').onclick = () => {
+  editor.dataset.rotate = 'yes';
+  $('client-key').value = '';
+  note('Save to issue a new four-digit key.');
 };
-$('change-password').onclick = () => {
-  $('client-password').readOnly = false;
-  $('client-password').value = newPassword();
-  note('New password is in the form. Save the client, then copy it. It is not shown again.');
-};
-$('client-name').addEventListener('input', scheduleSecrets);
-$('constituency').onchange = scheduleSecrets;
 $('banner-file').onchange = () => {
   const file = $('banner-file').files[0];
   const img = $('banner-preview');
@@ -608,70 +647,26 @@ $('banner-file').onchange = () => {
   img.hidden = false;
 };
 
-let reviewedRoll;
-$('roll-file').onchange = async () => {
-  const input = $('roll-file');
-  const file = input.files[0];
-  reviewedRoll = null;
-  $('roll-review').textContent = '';
-  $('roll-exclusions').hidden = true;
-  $('roll-accept').checked = false;
-  $('roll-replace-confirm').checked = false;
-  if (!file) return;
-  input.disabled = $('save-client').disabled = true;
-  $('client-progress').hidden = false;
-  $('roll-review').textContent = 'Uploading workbook for review…';
-  try {
-    const body = new FormData();
-    body.set('file', file);
-    const summary = await request('imports/inspect', body);
-    if (input.files[0] !== file) return;
-    reviewedRoll = {file, excluded: summary.excluded};
-    $('roll-review').textContent = summary.rows + ' valid voters · ' + summary.parts.length + ' parts' +
-      (summary.excluded ? ' · ' + summary.excluded + ' excluded. Excel rows: ' + summary.example_rows.join(', ') : '');
-    $('roll-exclusions').hidden = !summary.excluded;
-  } catch {
-    $('roll-review').textContent = 'Could not review workbook. Choose the file again.';
-  } finally {
-    $('client-progress').hidden = true;
-    input.disabled = $('save-client').disabled = false;
-  }
-};
-
 $('client-form').onsubmit = async e => {
   e.preventDefault();
   const save = $('save-client');
   if (save.disabled) return;
   save.disabled = true;
-  const file = $('roll-file').files[0];
-  $('roll-file').disabled = true;
   note('Saving…');
   try {
     const mode = editor.dataset.mode || 'add';
-    if (mode === 'edit' && file && (reviewedRoll?.file !== file || (reviewedRoll.excluded && !$('roll-accept').checked))) {
-      note('Review the workbook and accept any listed exclusions before replacing the roll.');
-      return;
-    }
-    if (mode === 'edit' && file && !$('roll-replace-confirm').checked) {
-      note('Tick “Remove previous voter data” before importing a new roll.');
-      return;
-    }
-    if ((mode === 'add' || mode === 'clone') && (!$('client-key').value.trim() || !$('client-password').value.trim())) await generateSecrets();
     const parent = $('constituency').value;
     if (mode !== 'clone' && !parent) throw new Error('422');
     const payload = {
       client_name: $('client-name').value.trim(),
       expires_at: endOfDay($('client-expiry').value),
       campaign_title: $('client-header').value.trim(),
-      helpline: $('client-helpline').value.trim(),
-      subscription_key: $('client-key').value.trim(),
-      password: $('client-password').value
+      helpline: $('client-helpline').value.trim()
     };
     const original = known.get(editor.dataset.id);
     let result;
     if (mode === 'edit') {
-      if (!payload.password) delete payload.password;
-      if (payload.subscription_key === original?.subscription_key) delete payload.subscription_key;
+      if (editor.dataset.rotate) payload.rotate_key = true;
       if (parent && String(original?.vidhan_sabha_id || '') !== String(parent)) payload.parent = parent;
       result = await request('clients/' + editor.dataset.id + '/profile', payload);
     } else if (mode === 'clone') {
@@ -681,36 +676,17 @@ $('client-form').onsubmit = async e => {
     }
     const clientId = result.id || editor.dataset.id;
     if ($('banner-file').files[0]) await uploadBanner(clientId, $('banner-file').files[0]);
-    if (mode === 'edit' && $('roll-file').files[0]) {
-      const roll = new FormData();
-      $('client-progress').hidden = false;
-      note('Uploading workbook and replacing voters…');
-      roll.set('file', file);
-      if (reviewedRoll.excluded) roll.set('accepted_exclusions', String(reviewedRoll.excluded));
-      roll.set('constituency_id', parent);
-      roll.set('replace_roll', '1');
-      const imported = await request('imports/workbook', roll);
-      note('Client saved. Previous voters for this constituency were removed. Imported ' + imported.voters + ' voters.');
-    }
-    if (result.key || result.password) {
+    if (result.key) {
       $('client-result').hidden = false;
-      $('result-key').textContent = 'Key: ' + (result.key || payload.subscription_key);
-      $('result-password').textContent = result.password ? 'Password: ' + result.password : '';
+      $('result-key').textContent = 'Key: ' + result.key;
+      $('result-link').textContent = result.access_url;
     }
-    editor.hidden = !file;
-    if (file) {
-      $('roll-file').value = '';
-      $('roll-exclusions').hidden = true;
-      $('roll-replace-confirm').checked = false;
-      $('roll-review').textContent = '';
-      reviewedRoll = null;
-    } else note('');
+    editor.hidden = true;
+    note('');
     await loadClients();
   } catch (error) {
-    note('Request failed. Check the form and try again.');
+    note(error.payload?.error === 'key_pool_full' ? 'All 10,000 four-digit keys are assigned.' : 'Request failed. Check the form and try again.');
   } finally {
-    $('client-progress').hidden = true;
-    $('roll-file').disabled = false;
     save.disabled = false;
   }
 };

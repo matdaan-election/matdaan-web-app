@@ -80,7 +80,7 @@
       <section data-panel="clients" class="panel" hidden>
         <section class="card" id="client-editor" hidden>
           <h2 id="editor-title">Add client</h2>
-          <p class="subtitle">Choose a saved constituency. Key and password are created for you.</p>
+          <p class="subtitle">Choose a saved constituency. A unique four-digit key is assigned when you save.</p>
           <form id="client-form">
             <label>Constituency / विधानसभा<select id="constituency" required></select></label>
             <label>Banner<input id="banner-file" type="file" accept="image/png,image/jpeg,image/webp"><img id="banner-preview" alt="" hidden></label>
@@ -92,34 +92,22 @@
             </div>
             <div class="credential-box">
               <label>Subscription key<input id="client-key" readonly tabindex="-1"></label>
-              <label>Password<input id="client-password" readonly tabindex="-1" autocomplete="new-password"></label>
             </div>
             <div id="credential-tools" class="client-actions" hidden>
               <button type="button" id="regen-key" class="secondary">Regenerate subscription key</button>
-              <button type="button" id="change-password" class="secondary">Change password</button>
-            </div>
-            <div id="roll-replace" hidden>
-              <h3>Update voter roll</h3>
-              <p class="subtitle">Upload a new Excel for this constituency. Previous voters for this constituency are removed. The constituency record stays.</p>
-              <label class="file-drop">New Excel / CSV<input id="roll-file" type="file" accept=".xlsx,.xls,.csv"></label>
-              <p id="roll-review" role="status"></p>
-              <label id="roll-exclusions" hidden><input id="roll-accept" type="checkbox"> Import valid rows and omit the listed exceptions</label>
-              <label class="check"><input id="roll-replace-confirm" type="checkbox"> Remove previous voter data for this constituency and import this file</label>
             </div>
             <p id="locked-constituency" class="subtitle" hidden></p>
             <div class="client-actions">
               <button type="submit" id="save-client">Save client</button>
               <button type="button" id="cancel-client" class="secondary">Cancel</button>
             </div>
-            <progress hidden id="client-progress" aria-label="Workbook upload and processing"></progress>
             <p id="client-status" role="status"></p>
           </form>
         </section>
         <section class="card" id="client-result" hidden>
-          <h2>Share these credentials</h2>
-          <p class="subtitle">Copy now. The password is not shown again.</p>
+          <h2>Client access</h2>
           <p id="result-key"></p>
-          <p id="result-password"></p>
+          <p id="result-link"></p>
           <button type="button" id="copy-result">Copy</button>
         </section>
         <section class="card">
@@ -171,6 +159,18 @@
         <section class="card">
           <h2>Already saved</h2>
           <div id="saved-constituencies"></div>
+            <form id="roll-replace" hidden>
+              <h3 id="roll-heading">Update constituency workbook</h3>
+              <p class="subtitle">Upload a new Excel for this constituency. Replacing the roll removes polling parts and voters omitted from the new workbook.</p>
+              <label class="file-drop">New Excel / CSV<input id="roll-file" required type="file" accept=".xlsx,.xls,.csv"></label>
+              <p id="roll-review" role="status"></p>
+              <label id="roll-exclusions" hidden><input id="roll-accept" type="checkbox"> Import valid rows and omit the listed exceptions</label>
+              <label class="check"><input id="roll-replace-confirm" required type="checkbox"> Remove previous voter data for this constituency and import this file</label>
+              <button type="submit" id="save-roll" disabled>Replace constituency roll</button>
+              <button type="button" id="cancel-roll" class="secondary">Cancel</button>
+              <progress id="roll-progress" hidden aria-label="Processing workbook"></progress>
+            </form>
+
         </section>
       </section>
     </div>

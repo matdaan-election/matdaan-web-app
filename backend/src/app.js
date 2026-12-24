@@ -14,7 +14,7 @@ const roles={
   admin:{owner:Admin,sessions:AdminSession},client:{owner:Client,sessions:ClientSession}
 };
 const loginAdmin=z.strictObject({email:z.email().max(254),password:z.string().min(1).max(72)});
-const loginClient=z.strictObject({key:z.string().trim().min(6).max(40),password:z.string().min(8).max(72)});
+const loginClient=z.strictObject({key:z.string().regex(/^\d{4}$/),access:z.string().regex(/^[\w-]{43}$/).optional()});
 const denial=res=>res.status(401).json({error:'access_denied'});
 export function buildApp({adminOrigin,clientOrigin}){
   const localDev=/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(clientOrigin);
@@ -31,7 +31,7 @@ export function buildApp({adminOrigin,clientOrigin}){
     const {owner,sessions}=roles[kind];
     const session=await sessions.findOne({token_hash:digest(raw),expires_at:{$gt:new Date()}}).lean();
     if(!session)return null;
-    const account=await owner.findById(session.owner_id).select('-password_hash -subscription_key_hash').lean();
+    const account=await owner.findById(session.owner_id).select('-password_hash -subscription_key_hash -access_token').lean();
     return active(account,session)?account:null;
   }
   const app=express();
@@ -76,9 +76,12 @@ export function buildApp({adminOrigin,clientOrigin}){
         const ok=await bcrypt.compare(password,account?.password_hash??fallbackHash);
         if(!ok || !account?.is_enabled){await Audit.create({action:'admin.login.denied'});return denial(res);}
       }else{
-        const {key,password}=loginClient.parse(req.body);
-        account=await owner.findOne({subscription_key_hash:digest(key.trim().toUpperCase()),is_enabled:true,expires_at:{$gt:new Date()}});
-        if(!await bcrypt.compare(password,account?.password_hash||fallbackHash)||!account)return denial(res);
+        const {key,access}=loginClient.parse(req.body);
+        const link = access || readCookie(req,'device');
+        if(!link)return denial(res);
+        account=await owner.findOne({subscription_key_hash:digest(link+'.'+key),is_enabled:true,expires_at:{$gt:new Date()}});
+        if(!account)return denial(res);
+        res.cookie(cookieName('device'),link,{...cookieOptions,expires:account.expires_at});
       }
       const raw=token();
       const expiry=new Date(Math.min(Date.now()+8*3600000,account.expires_at?.getTime()??Infinity));
@@ -94,6 +97,7 @@ export function buildApp({adminOrigin,clientOrigin}){
     router.get('/session',(_req,res)=>res.json({authenticated:true}));
     router.post('/auth/logout',async(req,res)=>{
       await sessions.deleteOne({token_hash:digest(readCookie(req,kind))});
+      if(kind==='client')res.clearCookie(cookieName('device'),cookieOptions);
       res.clearCookie(cookieName(kind),cookieOptions).sendStatus(204);
     });
     if(kind==='client'){
@@ -127,7 +131,7 @@ export function buildApp({adminOrigin,clientOrigin}){
           constituency:assembly?.name_hi||assembly?.name_en||'',constituency_en:assembly?.name_en||'',ac_number:assembly?.ac_number??null,
           version:parts.reduce((sum,part)=>sum+(part.data_version||0)*100000+(part.total_voters||0),0),
           voters:parts.reduce((sum,part)=>sum+(part.total_voters||0),0),
-          parts:parts.map(part=>({workbook_summary:part.workbook_summary,part_no:part.part_no,polling_station_name:part.polling_station_name||'',polling_station_address:part.polling_station_address||'',total_voters:part.total_voters||0}))
+          parts:parts.map(part=>({workbook_summary:part.workbook_summary && Object.fromEntries(Object.entries(part.workbook_summary).filter(([,value])=>typeof value==='number')),part_no:part.part_no,polling_station_name:part.polling_station_name||'',polling_station_address:part.polling_station_address||'',total_voters:part.total_voters||0}))
         });
       });
       router.get('/directory',async(req,res)=>{
@@ -153,7 +157,7 @@ export function buildApp({adminOrigin,clientOrigin}){
         res.json({items:rows.slice(0,50),next:rows.length>50?rows[49]._id:null});
       });
     }else{
-      router.use(management());
+      router.use(management(clientOrigin));
       router.get('/analytics',async(req,res)=>{
         const objectId=z.string().regex(/^[a-f0-9]{24}$/).transform(v=>new mongoose.Types.ObjectId(v));
         const input=z.strictObject({state_id:objectId.optional(),city_id:objectId.optional(),vidhan_sabha_id:objectId.optional()}).parse(req.query);
@@ -179,6 +183,7 @@ export function buildApp({adminOrigin,clientOrigin}){
   app.use((_req,res)=>res.status(404).json({error:'not_found'}));
   app.use((err,_req,res,_next)=>{
     const invalid=err instanceof z.ZodError || err.type==='entity.parse.failed';
+    if(err.publicError==='key_pool_full')return res.status(409).json({error:'key_pool_full'});
     if(err.code===11000)return res.status(409).json({error:'duplicate'});
     if(err.status===422)return res.status(422).json({error:err.publicError||'invalid_reference_or_value'});
     res.status(invalid?400:err.type==='entity.too.large'?413:503).json({error:invalid?'invalid_request':'request_unavailable'});
