@@ -155,3 +155,16 @@ body.client-page.portal-active:not(.night) #site-header h1,body.client-page.port
   padding: 12px 16px max(12px, env(safe-area-inset-bottom));
 }
 #detail-dialog .dialog-foot button { min-height: 44px; white-space: normal; line-height: 1.4; }
+
+.survey-panel {margin:1.25rem 0;padding:clamp(.8rem,3vw,1.3rem);border:1px solid var(--line);border-radius:16px;background:var(--wash);color:var(--ink)}
+.survey-panel h3 {display:flex;align-items:center;gap:.65rem;margin:0 0 1rem;color:var(--ink)}
+.survey-panel fieldset {min-width:0;margin:0;padding:0;border:0}
+.survey-panel legend {margin-bottom:.55rem;font-weight:650}
+.survey-options,.survey-actions {display:flex;flex-wrap:wrap;gap:.55rem}
+.survey-options label {display:flex;align-items:center;gap:.5rem;background:var(--paper);border:1px solid var(--line);border-radius:.65rem;margin:0;padding:.65rem;cursor:pointer}
+.survey-options input[type=checkbox] {width:1.1rem;height:1.1rem;margin:0;accent-color:var(--navy)}
+.survey-panel [role=status] {color:var(--muted);margin:.75rem 0;font-size:.9rem}
+.survey-actions button {min-height:44px;margin:0}
+
+.survey-panel .survey-consent {display:flex;align-items:flex-start;gap:.6rem;margin-top:1rem;color:var(--ink);line-height:1.5}
+.survey-panel .survey-consent input {flex:0 0 auto;width:1rem;height:1rem;margin:.2rem 0;accent-color:var(--navy)}

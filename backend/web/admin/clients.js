@@ -73,9 +73,8 @@ function card(client) {
     button('Clone', 'secondary', () => openEditor('clone', client)),
     button('Delete', 'ghost', () => removeClient(client))
   );
-  if (client.access_url) actions.append(button('Copy access details', 'secondary', async () => {
-    await navigator.clipboard.writeText(client.access_url + '\nKey: ' + client.subscription_key);
-  }));
+  if (client.access_url) actions.append(button('Copy private link', 'secondary', () => navigator.clipboard.writeText(client.access_url)));
+  if (client.subscription_key) actions.append(button('Copy key', 'secondary', () => navigator.clipboard.writeText(client.subscription_key)));
   article.append(actions);
   return article;
 }
@@ -148,10 +147,12 @@ async function uploadBanner(clientId, file) {
 
 $('add-client').onclick = () => openEditor('add');
 $('cancel-client').onclick = () => { editor.hidden = true; note(''); };
-$('copy-result').onclick = async () => {
-  const text = $('result-link').textContent + '\n' + $('result-key').textContent;
-  if (text) await navigator.clipboard.writeText(text);
-};
+for (const [control, source] of [['copy-result', 'result-link'], ['copy-key', 'result-key']]) {
+  $(control).onclick = async () => {
+    try { await navigator.clipboard.writeText($(source).textContent); }
+    catch { alert('Select and copy the value above.'); }
+  };
+}
 $('regen-key').onclick = () => {
   editor.dataset.rotate = 'yes';
   $('client-key').value = '';
@@ -196,7 +197,7 @@ $('client-form').onsubmit = async e => {
     if ($('banner-file').files[0]) await uploadBanner(clientId, $('banner-file').files[0]);
     if (result.key) {
       $('client-result').hidden = false;
-      $('result-key').textContent = 'Key: ' + result.key;
+      $('result-key').textContent = result.key;
       $('result-link').textContent = result.access_url;
     }
     editor.hidden = true;

@@ -1,7 +1,8 @@
 import json
 import shutil
 import subprocess
-from playwright.sync_api import sync_playwright
+import re
+from playwright.sync_api import sync_playwright, expect
 
 server = subprocess.Popen(["node", "--input-type=module", "-e", "import {buildApp} from './src/app.js';buildApp({adminOrigin:'https://admin.test',clientOrigin:'https://client.test'}).listen(0,'127.0.0.1',function(){console.log(this.address().port)})"],stdout=subprocess.PIPE,text=True)
 try:
@@ -22,15 +23,39 @@ try:
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 if path == "/admin" and page.locator("#language").count():
                     page.select_option("#language","en")
+            received = []
+            def activation(route):
+                received.append(route.request.post_data_json)
+                route.fulfill(status=401, content_type="application/json", body="{}")
+            page.route("**/api/v1/client/auth/login", activation)
+            fixture_link = "a" * 43
+            for suffix in ("", "%20Key:%200042", "Key:0042"):
+                page.goto(f"http://127.0.0.1:{port}/#access={fixture_link}{suffix}")
+                expect(page).to_have_url(re.compile(r"/$"))
+                page.locator("#key").fill("0042")
+                with page.expect_response(lambda r: r.url.endswith("/auth/login")):
+                    page.get_by_role("button", name="Activate & enter").click()
+                assert received[-1] == {"key":"0042","access":fixture_link}
+                assert "#" not in page.url
+            page.goto(f"http://127.0.0.1:{port}/#access=truncated")
+            expect(page.locator("#status")).to_contain_text("incomplete")
+            page.unroute("**/api/v1/client/auth/login")
+            survey = {"revision": 0, "answers": {}}
             def directory(route):
                 endpoint = route.request.url.split("/api/v1/client/")[-1]
                 part = {"part_no": 2, "polling_station_name": "Fixture", "total_voters": 1}
                 data = {}
                 if endpoint == "directory/meta":
-                    data = {"client_id":"fixture", "client_name":"Fixture", "parts":[part], "voters":1,
+                    data = {"client_id":"fixture", "survey_enabled":True, "client_name":"Fixture", "parts":[part], "voters":1,
                             "expires_at":"2099-01-01", "version":1}
+                elif "/survey?client=fixture" in endpoint:
+                    if route.request.method == "POST":
+                        body = route.request.post_data_json
+                        assert body["revision"] == survey["revision"]
+                        survey.update(revision=survey["revision"] + 1, answers=body["answers"])
+                    data = survey
                 elif endpoint == "directory":
-                    data = {"items":[{"part_no":2,"sr_no":12,"name_en":"Fixture","relation_name_en":"Relative fixture"}],"next":None}
+                    data = {"items":[{"id":"0123456789abcdef01234567","part_no":2,"sr_no":12,"name_en":"Fixture","relation_name_en":"Relative fixture"}],"next":None}
                 route.fulfill(status=200,content_type="application/json",body=json.dumps(data))
             page.route("**/api/v1/client/**",directory)
             page.goto(f"http://127.0.0.1:{port}/")
@@ -60,6 +85,21 @@ try:
               return foot.bottom <= box.bottom && foot.bottom <= innerHeight &&
                 [...e.children].every(b => b.getBoundingClientRect().bottom <= foot.bottom);
             }""")
+            panel = page.locator(".survey-panel")
+            panel.get_by_label("Reported shifted", exact=False).check()
+            panel.get_by_label("The voter voluntarily", exact=False).check()
+            page.context.set_offline(True)
+            panel.get_by_role("button", name="Save survey", exact=False).click()
+            expect(panel.get_by_role("status")).to_contain_text("Saved on this device")
+            page.context.set_offline(False)
+            page.locator("#detail-dialog [data-close]").first.click()
+            page.locator(".voter-card__actions button").first.click()
+            expect(panel.get_by_role("status")).to_contain_text("Draft saved")
+            assert panel.get_by_label("Reported shifted", exact=False).is_checked()
+            panel.get_by_label("The voter voluntarily", exact=False).check()
+            panel.get_by_role("button", name="Save survey", exact=False).click()
+            expect(panel.get_by_role("status")).to_contain_text("Saved to server")
+            assert survey["answers"]["reported_shifted"]
             page.locator("#detail-slip").click()
             assert "Relative fixture" in page.locator("#slip-preview .relative-row").inner_text()
             assert not errors,errors

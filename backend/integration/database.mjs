@@ -4,7 +4,7 @@ import {once} from 'node:events';
 import assert from 'node:assert/strict';
 import bcrypt from 'bcryptjs';
 import {buildApp} from '../src/app.js';
-import {Admin,Voter,Part} from '../src/models.js';
+import {Admin,Client,Voter,Part} from '../src/models.js';
 const cluster=await MongoMemoryReplSet.create({replSet:{count:1}});
 let server;
 try{
@@ -51,6 +51,15 @@ try{
   assert.equal(String((await Part.findById(part.id)).active_import_id),job.id);
   process.env.ASSISTED_LOOKUP_ENABLED='true';
   const voter=await Voter.findOne({import_id:job.id});
+  const surveyPath = 'client/voters/' + voter._id + '/survey?client=' + client.id;
+  assert.equal((await req(surveyPath, undefined, cookie)).status, 403);
+  await Client.updateOne({_id:client.id}, {$set:{survey_enabled:true}});
+  const initialSurvey = await (await req(surveyPath, undefined, cookie)).json();
+  assert.equal(initialSurvey.revision, 0);
+  const survey = {...initialSurvey, voluntary:true, answers:{...initialSurvey.answers, slip_printed:true}};
+  assert.equal((await req(surveyPath, survey, cookie)).status, 200);
+  assert.equal((await req(surveyPath, survey, cookie)).status, 409);
+  assert.equal((await (await req(surveyPath, undefined, cookie)).json()).answers.slip_printed, true);
   voter.epic_no='SYNTHETIC-TEST-ONLY';await voter.save();
   const issue=await create('voters/slip-grants',{client_id:client.id,part_id:part.id,epic_no:voter.epic_no,verified_in_person:true});
   const slip=await req('client/voter-lookup',{code:issue.code},cookie);

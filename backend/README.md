@@ -53,3 +53,11 @@ The owner can recover the initial account from a protected administrative proces
 Before a real-data rollout, verify source-system authorization and take a protected source backup. Restore it to an isolated environment and compare per-part row counts and EPIC/serial uniqueness. Verify an import preview and reconcile active part counts before switching traffic. Preserve the source deployment and prior active_import_id values. To roll back a code release, redeploy the previous known-good commit. A data rollback requires a separately authorized transactional pointer update and a count check. Do not delete either data version during incident recovery.
 
 Run node src/validators.js with a temporary database-scoped migration credential that has collMod on matdaan, after schema review and before production records are accepted. The normal web credential only needs readWrite. The script applies database-level validators separately from Mongoose validation. Verify the database options with listCollections before enabling imports for live data.
+
+## Field surveys
+
+The survey section in Voter Details requires a client whose `survey_enabled` flag is true. New and existing clients default to disabled. Access is checked against the signed-in client, its assigned polling parts and the current workbook on every request. Clients must confirm the voter voluntarily supplied the answers before saving.
+
+Survey responses use a separate `voter_surveys` collection. The unique index covers the client, part and voter key. An exact EPIC match in the same part preserves the response across workbook replacements. A row without an EPIC is tied to its current imported ID. The revision detects concurrent edits. Deleting a client removes its survey records.
+
+Save stores an offline draft on that device. Reopen the same voter and choose Save while connected to sync. The interface confirms a server save only after the API responds. Sign-out clears local drafts.
