@@ -92,6 +92,8 @@
               <label>Information header<input id="client-header" maxlength="200"></label>
               <label>Helpline<input id="client-helpline" maxlength="40"></label>
             </div>
+            <label class="check"><input type="checkbox" id="client-survey"> Enable voluntary field surveys in Voter Details for this client</label>
+            <fieldset id="survey-choices" hidden><legend>Fields this client can record and read</legend><div class="client-actions"></div></fieldset>
             <div class="credential-box">
               <label>Subscription key<input id="client-key" readonly tabindex="-1"></label>
             </div>
@@ -125,11 +127,11 @@
       <section data-panel="data" class="panel" hidden>
         <section class="card data-card">
           <h2>Add constituency &amp; voter roll</h2>
-          <p class="subtitle">Step 1: choose location. Step 2: name the constituency. Step 3: upload the Excel file.</p>
+          <p class="subtitle">Choose a location and workbook, then start the import.</p>
           <form id="data-form">
             <div class="steps">
               <div class="step">
-                <h3>1 · Location</h3>
+                <h3>Location</h3>
                 <p class="subtitle">No state yet? Dashboard tab → “Add state” / “Add district”.</p>
                 <div id="data-scope" class="form-grid two">
                   <label>State / राज्य<select id="data-state" required><option value="">Select state / राज्य चुनें</option></select></label>
@@ -137,7 +139,7 @@
                 </div>
               </div>
               <div class="step">
-                <h3>2 · Constituency</h3>
+                <h3>Constituency</h3>
                 <div class="form-grid">
                   <label>Name (Hindi)<input id="data-name-hi" required maxlength="200" placeholder="महाराजपुर"></label>
                   <label>Name (English)<input id="data-name-en" maxlength="200" placeholder="Maharajpur"></label>
@@ -145,35 +147,33 @@
                 </div>
               </div>
               <div class="step">
-                <h3>3 · Voter workbook</h3>
+                <h3>Voter workbook</h3>
                 <label class="file-drop">Excel / CSV<input id="data-file" type="file" accept=".xlsx,.xls,.csv" required></label>
                 <p class="subtitle">Voter_List, मतदाता सूची or Voter List · up to 350,000 rows and 64 MiB.</p>
-                <div id="data-preview" class="detected" hidden>
-                  <strong>File summary</strong>
-                  <p id="data-preview-text"></p><label id="excluded-label" hidden><input type="checkbox" id="accept-exclusions"> Import the valid rows and omit the listed exceptions / केवल मान्य रिकॉर्ड आयात करें</label>
-                </div>
+
               </div>
             </div>
             <button type="submit" id="data-save">Save constituency &amp; import voters</button>
-            <progress hidden id="data-progress" aria-label="Workbook upload and processing"></progress>
+
             <p id="data-status" role="status"></p>
           </form>
         </section>
         <section class="card">
           <h2>Already saved</h2>
-          <div id="saved-constituencies"></div>
+
             <form id="roll-replace" hidden>
               <h3 id="roll-heading">Update constituency workbook</h3>
-              <p class="subtitle">Upload a new Excel for this constituency. Replacing the roll removes polling parts and voters omitted from the new workbook.</p>
-              <label class="file-drop">New Excel / CSV<input id="roll-file" required type="file" accept=".xlsx,.xls,.csv"></label>
+              <p id="replace-notice" class="subtitle">Upload a new Excel for this constituency. Replacing the roll removes polling parts and voters omitted from the new workbook.</p>
+              <label class="file-drop" id="roll-file-label">New Excel / CSV<input id="roll-file" type="file" accept=".xlsx,.xls,.csv"></label>
               <p id="roll-review" role="status"></p>
               <progress id="roll-progress" hidden aria-label="Workbook progress"></progress>
               <label id="roll-exclusions" hidden><input id="roll-accept" type="checkbox"> Import valid rows and omit the listed exceptions</label>
-              <label class="check" id="roll-confirm-label" hidden><input id="roll-replace-confirm" required type="checkbox"> Remove previous voter data for this constituency and import this file</label>
+
               <button type="submit" id="save-roll" disabled>Replace constituency roll</button>
               <button type="button" id="cancel-roll" class="secondary">Close</button>
               <button type="button" id="roll-retry" hidden>Check status again</button>
             </form>
+            <div id="saved-constituencies"></div>
 
         </section>
       </section>

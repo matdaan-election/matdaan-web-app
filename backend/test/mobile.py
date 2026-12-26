@@ -40,7 +40,7 @@ try:
             page.goto(f"http://127.0.0.1:{port}/#access=truncated")
             expect(page.locator("#status")).to_contain_text("incomplete")
             page.unroute("**/api/v1/client/auth/login")
-            survey = {"revision": 0, "answers": {}}
+            survey = {"fields":[{"name":"reported_shifted","type":"checkbox","label":"Reported shifted"}],"history":[]}
             def directory(route):
                 endpoint = route.request.url.split("/api/v1/client/")[-1]
                 part = {"part_no": 2, "polling_station_name": "Fixture", "total_voters": 1}
@@ -51,8 +51,8 @@ try:
                 elif "/survey?client=fixture" in endpoint:
                     if route.request.method == "POST":
                         body = route.request.post_data_json
-                        assert body["revision"] == survey["revision"]
-                        survey.update(revision=survey["revision"] + 1, answers=body["answers"])
+                        assert body["submission_id"] and body["voluntary"]
+                        survey["history"].append({"answers":body["answers"],"created_at":"2026-12-26T00:00:00Z"})
                     data = survey
                 elif endpoint == "directory":
                     data = {"items":[{"id":"0123456789abcdef01234567","part_no":2,"sr_no":12,"name_en":"Fixture","relation_name_en":"Relative fixture"}],"next":None}
@@ -77,6 +77,12 @@ try:
             page.locator("#filter-toggle").click()
             assert page.locator("#filter-panel").is_visible()
             page.locator("#filter-toggle").click()
+            for term in ("relative", "fixture relative", "Relative Fixture"):
+                page.locator("#query").fill(term)
+                assert page.locator(".voter-card").count() == 1
+            page.locator("#query").fill("fixture missing")
+            assert page.locator(".voter-card").count() == 0
+            page.locator("#query").fill("")
             assert page.locator(".relative-name").inner_text().endswith("Relative fixture")
             page.locator(".voter-card__actions button").first.click()
             assert "Relative fixture" in page.locator("#detail-dialog .relative-row").inner_text()
@@ -99,9 +105,10 @@ try:
             panel.get_by_label("The voter voluntarily", exact=False).check()
             panel.get_by_role("button", name="Save survey", exact=False).click()
             expect(panel.get_by_role("status")).to_contain_text("Saved to server")
-            assert survey["answers"]["reported_shifted"]
+            assert survey["history"][0]["answers"]["reported_shifted"]
             page.locator("#detail-slip").click()
             assert "Relative fixture" in page.locator("#slip-preview .relative-row").inner_text()
+            assert page.locator("#slip-dialog").evaluate("e => e.offsetWidth === innerWidth && Math.abs(e.offsetHeight - innerHeight) <= 1")
             assert not errors,errors
             page.close()
         browser.close()

@@ -1,7 +1,7 @@
 """Read a bounded upload and stream validated source rows to the staging process."""
 import contextlib
 import hashlib
-from collections import OrderedDict
+from collections import OrderedDict, deque
 import csv
 import json
 import pathlib
@@ -11,6 +11,7 @@ import tempfile
 import sys
 import unicodedata
 import zipfile
+from xml.parsers import expat
 
 MAX_ROWS = 350000
 MAX_BYTES = 64 * 1024 * 1024
@@ -84,6 +85,114 @@ def tracked_rows(rows, sheet, total=None):
         yield row
     notify()
 
+class UseStandardReader(Exception):
+    """The sheet uses a feature that needs openpyxl's full cell decoder."""
+
+
+def inline_rows(archive, sheet):
+    pending = deque()
+    row = None
+    row_number = 0
+    previous = 0
+    column = -1
+    kind = None
+    text_parts = []
+    collecting = False
+    in_data = False
+    formula = False
+    coord = re.compile(r"([A-Z]{1,3})([0-9]+)\Z")
+    index_cache = {}
+
+    def begin(name, attrs):
+        nonlocal row, row_number, column, kind, collecting, in_data, formula
+        if name == "sheetData":
+            in_data = True
+        if not in_data:
+            return
+        if name == "row":
+            row_number = int(attrs.get("r", previous + 1))
+            if not previous < row_number <= 350010:
+                raise ValueError("Invalid worksheet row")
+            row = []
+        elif name == "c" and row is not None:
+            ref = coord.fullmatch(attrs.get("r", ""))
+            if not ref or int(ref[2]) != row_number:
+                raise UseStandardReader()
+            letters = ref[1]
+            if letters not in index_cache:
+                index = 0
+                for char in letters:
+                    index = index * 26 + ord(char) - 64
+                index_cache[letters] = index - 1
+            column = index_cache[letters]
+            if not len(row) <= column < 100:
+                raise UseStandardReader()
+            kind = attrs.get("t", "n")
+            if kind not in ("n", "inlineStr", "str"):
+                raise UseStandardReader()
+            text_parts.clear()
+            formula = False
+        elif kind is not None:
+            if name == "f":
+                formula = True
+            elif name in ("rPh", "extLst"):
+                raise UseStandardReader()
+            elif name in ("t", "v"):
+                collecting = True
+
+    def chars(value):
+        if collecting:
+            text_parts.append(value)
+
+    def end(name):
+        nonlocal row, kind, collecting, previous, in_data
+        if name in ("t", "v"):
+            collecting = False
+        elif name == "c" and kind is not None:
+            value = "".join(text_parts)
+            if formula:
+                value = "="
+            elif kind == "n" and value:
+                value = float(value) if any(c in value for c in ".Ee") else int(value)
+            row.extend([None] * (column - len(row)))
+            row.append(value if value != "" else None)
+            kind = None
+        elif name == "row" and row is not None:
+            pending.append((row_number - previous - 1, row))
+            previous = row_number
+            row = None
+        elif name == "sheetData":
+            in_data = False
+
+    def reject_doctype(*_args):
+        raise ValueError("Unsupported XML document type")
+
+    parser = expat.ParserCreate()
+    parser.buffer_text = True
+    parser.StartDoctypeDeclHandler = reject_doctype
+    parser.StartElementHandler = begin
+    parser.EndElementHandler = end
+    parser.CharacterDataHandler = chars
+    yielded = 0
+    try:
+        with archive.open(sheet._worksheet_path) as stream:
+            while True:
+                block = stream.read(128 * 1024)
+                parser.Parse(block, not block)
+                while pending:
+                    blanks, values = pending.popleft()
+                    for _ in range(blanks):
+                        yielded += 1
+                        yield ()
+                    yielded += 1
+                    yield values
+                if not block:
+                    break
+        if yielded == 0 and sheet.max_row:
+            raise UseStandardReader()
+    except UseStandardReader:
+        yield from sheet.iter_rows(min_row=yielded + 1, values_only=True)
+
 def read_rows(path, fmt, stack):
     if path.stat().st_size > MAX_BYTES:
         raise ValueError()
@@ -105,7 +214,12 @@ def read_rows(path, fmt, stack):
         sheet = workbook[sheet_name] if sheet_name else None
         if sheet is None or (sheet.max_column or 0) > 100 or (sheet.max_row or 0) > MAX_ROWS + 10:
             raise ValueError()
-        return tracked_rows(sheet.iter_rows(values_only=True), sheet.title, sheet.max_row)
+        rows = sheet.iter_rows(values_only=True)
+        # App Ready exports use inline text. Keep openpyxl for shared strings and styled dates.
+        if (sheet.title == "Voter_List" and not workbook._date_formats and
+                not workbook._timedelta_formats and "xl/sharedStrings.xml" not in workbook._archive.namelist()):
+            rows = inline_rows(workbook._archive, sheet)
+        return tracked_rows(rows, sheet.title, sheet.max_row)
     if fmt == "xls":
         import xlrd
         with path.open("rb") as fh:

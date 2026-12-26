@@ -104,6 +104,26 @@ async function removeClient(client) {
   await loadClients();
 }
 
+let surveyTicket=0;
+async function showSurveyFields(client) {
+  const ticket=++surveyTicket;
+  const panel=$('survey-choices');
+  panel.hidden=!$('client-survey').checked;
+  const box=panel.querySelector('div');
+  box.replaceChildren();
+  if(panel.hidden)return;
+  try {
+    const fields=await request('survey-fields');
+    if(ticket!==surveyTicket)return;
+    const selected=client?.survey_fields ?? ['reported_shifted','reported_deceased','slip_printed'];
+    for(const field of fields){
+      const input=document.createElement('input');
+      input.type='checkbox';input.value=field.name;input.checked=selected.includes(field.name);
+      const label=document.createElement('label');
+      label.className='check';label.append(input,document.createTextNode(field.label));box.append(label);
+    }
+  } catch {if(ticket===surveyTicket)note('Could not load survey fields. Reopen the client editor to try again.');}
+}
 function openEditor(mode, client) {
   editor.hidden = false;
   editor.dataset.mode = mode;
@@ -113,6 +133,9 @@ function openEditor(mode, client) {
   $('banner-preview').hidden = true;
   $('credential-tools').hidden = mode !== 'edit';
   $('client-expiry').value = client?.expires_at?.slice(0, 10) || defaultExpiry();
+  $('client-survey').checked = mode === 'edit' && client?.survey_enabled === true;
+  $('client-survey').onchange=()=>showSurveyFields(client);
+  showSurveyFields(client);
   $('client-name').value = client?.client_name || '';
   $('client-header').value = client?.campaign_title || '';
   $('client-helpline').value = client?.helpline || '';
@@ -177,11 +200,16 @@ $('client-form').onsubmit = async e => {
     const parent = $('constituency').value;
     if (mode !== 'clone' && !parent) throw new Error('422');
     const payload = {
+      survey_enabled: $('client-survey').checked,
       client_name: $('client-name').value.trim(),
       expires_at: endOfDay($('client-expiry').value),
       campaign_title: $('client-header').value.trim(),
       helpline: $('client-helpline').value.trim()
     };
+    if(payload.survey_enabled){
+      payload.survey_fields=[...$('survey-choices').querySelectorAll('input:checked')].map(input=>input.value);
+      if(!payload.survey_fields.length){note('Select at least one survey field.');return;}
+    }
     const original = known.get(editor.dataset.id);
     let result;
     if (mode === 'edit') {

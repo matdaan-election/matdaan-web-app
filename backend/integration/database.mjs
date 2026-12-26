@@ -55,11 +55,11 @@ try{
   assert.equal((await req(surveyPath, undefined, cookie)).status, 403);
   await Client.updateOne({_id:client.id}, {$set:{survey_enabled:true}});
   const initialSurvey = await (await req(surveyPath, undefined, cookie)).json();
-  assert.equal(initialSurvey.revision, 0);
-  const survey = {...initialSurvey, voluntary:true, answers:{...initialSurvey.answers, slip_printed:true}};
+  assert.equal(initialSurvey.history.length, 0);
+  const survey = {submission_id:crypto.randomUUID(), voluntary:true, answers:{slip_printed:true}};
+  assert.equal((await req(surveyPath, survey, cookie)).status, 201);
   assert.equal((await req(surveyPath, survey, cookie)).status, 200);
-  assert.equal((await req(surveyPath, survey, cookie)).status, 409);
-  assert.equal((await (await req(surveyPath, undefined, cookie)).json()).answers.slip_printed, true);
+  assert.equal((await (await req(surveyPath, undefined, cookie)).json()).history[0].answers.slip_printed, true);
   voter.epic_no='SYNTHETIC-TEST-ONLY';await voter.save();
   const issue=await create('voters/slip-grants',{client_id:client.id,part_id:part.id,epic_no:voter.epic_no,verified_in_person:true});
   const slip=await req('client/voter-lookup',{code:issue.code},cookie);
@@ -96,6 +96,27 @@ try{
   assert.equal(done.completed,1);
   assert.equal((await Part.findById(part.id)).total_voters,2);
   assert.equal((await req(replacement+'/confirm',confirm,admin)).status,200);
+  const already = new FormData();
+  already.set('apply','1');
+  already.set('file',upload.get('file'));
+  const again = await req(replacement,already,admin);
+  assert.equal(again.status,202);
+  async function completed(path){
+    for(let poll=0;poll<150;poll++){
+      const status=await (await req(path,undefined,admin)).json();
+      assert.notEqual(status.phase,'failed',status.error);
+      if(status.phase==='done')return status;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    assert.fail('Workbook did not finish');
+  }
+  assert.equal((await completed(replacement)).unchanged,true);
+  const fresh=new FormData();
+  fresh.set('file',new Blob(['serial number,voter name\n1,Example\n']),'fresh.csv');
+  for(const [key,value] of Object.entries({apply:'1',cityId:city.id,nameHi:'New area',nameEn:'New area',acNumber:'22'}))fresh.set(key,value);
+  const newPath='admin/imports/replacement/new';
+  assert.equal((await req(newPath,fresh,admin)).status,202);
+  assert.equal((await completed(newPath)).voters,1);
   console.log('Passed isolated session, hierarchy, subscription and transactional import checks');
 }finally{
   if(server)await new Promise(resolve=>server.close(resolve));
