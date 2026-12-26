@@ -69,7 +69,7 @@
       <section class="search-panel card">
         <div class="search-tools"><div class="search-bar">
           <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-          <input id="query" type="search" autocomplete="off" aria-label="Search voters / मतदाता खोजें" placeholder="Name, relative, EPIC / नाम, संबंधी">
+          <input id="query" type="search" autocomplete="off" aria-label="Search voters / मतदाता खोजें" placeholder="Voter, relative or EPIC / नाम, संबंधी" aria-describedby="search-tip">
         </div>
         <button id="filter-toggle" type="button" aria-expanded="false" aria-controls="filter-panel"><i class="fa-solid fa-sliders" aria-hidden="true"></i> Filters / फ़िल्टर <span id="filter-count"></span></button></div>
         <div id="filter-panel" hidden><div class="filter-grid">
@@ -96,6 +96,7 @@
           </label>
         </div>
         <button id="reset-filters" class="link-btn" type="button">फ़िल्टर रीसेट / Reset</button></div>
+        <p class="search-tip" id="search-tip">Search by either name, or combine a voter’s first name with a relative’s name or surname.</p>
         <div class="search-panel__foot">
           <p id="result-count">कुल परिणाम: 0 मतदाता</p>
           <div class="search-panel__actions">
@@ -118,7 +119,8 @@
   <dialog id="detail-dialog" class="portal-dialog detail-dialog">
     <div class="dialog-head">
       <div>
-        <h2>मतदाता विवरण / Voter Details</h2>
+        <small>मतदाता विवरण / Voter details</small>
+        <h2 id="detail-name">Voter Details</h2>
         <p id="detail-kicker"></p>
       </div>
       <button type="button" class="dialog-close" data-close aria-label="Close">×</button>

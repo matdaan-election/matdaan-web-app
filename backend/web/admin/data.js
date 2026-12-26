@@ -88,6 +88,8 @@ let rollView = 0;
 const number = value => Number(value || 0).toLocaleString('en-IN');
 const rollPath = () => 'imports/replacement/' + selectedRoll._id;
 const rollErrors = {
+  roll_changed:'The saved roll changed during the upload. Select the workbook again to compare it with the latest roll.',
+  constituency_exists:'This constituency already exists. Choose Update workbook beside its saved name.',
   invalid_upload:'Choose a CSV, XLS or XLSX file up to 64 MiB.',
   worker_busy:'Another workbook is processing. Check its status before retrying.',
   workbook_unreadable:'The server could not read the workbook. Check the file format and voter columns, then choose the file again.',
@@ -107,11 +109,15 @@ function rollControls(phase) {
   const ready = phase === 'ready';
   $('roll-file').disabled = ['uploading','reading','writing','connecting'].includes(phase);
   $('cancel-roll').disabled = phase === 'uploading';
-  $('roll-replace-confirm').disabled = !ready;
-  $('roll-confirm-label').hidden = !ready;
+  const adding = selectedRoll?._id === 'new';
+  $('data-save').disabled = ['uploading','reading','writing','connecting'].includes(phase);
+  $('roll-file-label').hidden = adding;
+  $('replace-notice').hidden = adding;
   $('roll-exclusions').hidden = !ready || !preview?.excluded;
-  $('save-roll').disabled = !ready || !$('roll-replace-confirm').checked ||
-    (Boolean(preview?.excluded) && !$('roll-accept').checked);
+  $('save-roll').hidden = !ready && (adding || !['idle','selected','done','failed'].includes(phase));
+  $('save-roll').textContent = ready ? 'Import reviewed rows' : 'Replace constituency roll';
+  $('save-roll').disabled = ready ? Boolean(preview.excluded && !$('roll-accept').checked) :
+    phase !== 'selected';
   $('roll-retry').hidden = phase !== 'disconnected';
   if(!['uploading','reading','writing'].includes(phase)) $('roll-progress').hidden = true;
 }
@@ -124,13 +130,14 @@ function openRoll(row) {
   $('roll-replace').reset();
   $('roll-replace').hidden = false;
   $('roll-heading').textContent = 'Update workbook · ' + [row.name_hi || row.name_en, 'AC ' + row.ac_number, row.city].join(' · ');
+  $('roll-replace').scrollIntoView({block:'center'});
   rollControls('connecting');
   rollMessage('Checking for an existing update…');
   pollRoll(view,true);
 }
 function showRoll(status) {
   if(preview?.id !== status.id){
-    $('roll-accept').checked = $('roll-replace-confirm').checked = false;
+    $('roll-accept').checked = false;
   }
   preview = status;
   rollControls(status.phase);
@@ -144,21 +151,24 @@ function showRoll(status) {
       rollMessage('Reviewed ' + status.filename + ' · ' + number(status.rows) + ' valid voters across ' + number(status.parts) + ' parts. ' +
         (status.excluded ? number(status.excluded) + ' excluded (' + Object.entries(status.issues).map(([reason,n]) => number(n) + ' ' + reason).join(', ') +
           '). Example Excel rows: ' + status.examples.join(', ') + '. ' : '') +
-        'Confirm below to replace the saved roll.');
+        'Review the exceptions below to continue.');
       break;
     case 'writing':
       progress(status.completed,status.parts);
       rollMessage((status.completed === status.parts ? 'Finalizing replacement' : 'Saving polling part ' + (status.part || '…')) +
-        ' · ' + number(status.completed) + ' / ' + number(status.parts) + ' parts saved · ' + number(status.voters) + ' voters.');
+        ' · ' + number(status.completed) + ' / ' + number(status.parts) + ' parts checked · ' + number(status.voters) + ' voters.');
       break;
     case 'done':
-      rollMessage('Replacement complete · ' + number(status.voters) + ' voters in ' + number(status.parts) + ' parts.');
+      rollMessage((status.unchanged ? 'Already up to date · ' : 'Import complete · ') + number(status.voters) + ' voters in ' + number(status.parts) + ' parts.' + (status.excluded ? ' Excluded rows: ' + number(status.excluded) + '.' : '') + (status.cleanup_pending ? ' The roll is live. Retry the same workbook to finish clearing old data.' : ''));
+      sessionStorage.removeItem('matdaan-workbook-job');
+      if(selectedRoll._id==='new') $('data-form').reset();
       syncAfterImport();
       break;
     case 'failed':
+      sessionStorage.removeItem('matdaan-workbook-job');
       $('roll-file').value = '';
       rollMessage((rollErrors[status.error] || 'The update stopped.') +
-        (Number.isInteger(status.completed) ? ' Parts saved: ' + number(status.completed) + ' / ' + number(status.parts) + '.' : ''));
+        (Number.isInteger(status.completed) ? ' Parts checked: ' + number(status.completed) + ' / ' + number(status.parts) + '.' : ''));
       syncAfterImport();
       break;
   }
@@ -169,6 +179,8 @@ async function pollRoll(view,initial=false,attempt=0) {
     const response = await fetch('/api/v1/admin/' + rollPath(), {cache:'no-store',signal:AbortSignal.timeout(15000)});
     if (view !== rollView) return;
     if (response.status === 404) {
+      const remembered=JSON.parse(sessionStorage.getItem('matdaan-workbook-job')||'null');
+      if(remembered?.target===selectedRoll._id)sessionStorage.removeItem('matdaan-workbook-job');
       rollControls('idle');
       rollMessage(initial ? 'Choose the replacement workbook to review it.' : rollErrors.preview_missing);
       if(!initial)syncAfterImport();
@@ -194,24 +206,29 @@ async function pollRoll(view,initial=false,attempt=0) {
   }
 }
 $('cancel-roll').onclick = () => {
-  ++rollView; clearTimeout(pollTimer); $('roll-replace').hidden = true;
+  ++rollView; clearTimeout(pollTimer); $('roll-replace').hidden = true; $('data-save').disabled=false;
 };
 $('roll-retry').onclick = () => pollRoll(rollView);
-for(const id of ['roll-replace-confirm','roll-accept']){
-  $(id).onchange = () => rollControls(preview?.phase);
-}
+$('roll-accept').onchange = () => rollControls(preview?.phase);
 $('roll-file').onchange = () => {
+  preview = null;
+  clearTimeout(pollTimer);
+  ++rollView;
   const file = $('roll-file').files[0];
-  if (!file) return;
+  rollControls(file ? 'selected' : 'idle');
+  rollMessage(file ? 'Ready to replace the roll with ' + file.name : 'Choose a workbook.');
+};
+function uploadWorkbook(file, body) {
   const view = ++rollView;
   clearTimeout(pollTimer);
   preview = null;
-  $('roll-accept').checked = $('roll-replace-confirm').checked = false;
+  $('roll-accept').checked = false;
   if(file.size > 64*1024*1024){rollControls('idle');rollMessage(rollErrors.invalid_upload);return;}
+  sessionStorage.setItem('matdaan-workbook-job',JSON.stringify({target:selectedRoll._id,title:$('roll-heading').textContent}));
   rollControls('uploading');
   progress(0,file.size);
   rollMessage('Uploading ' + file.name + '…');
-  const body = new FormData();
+  body.set('apply','1');
   body.set('file',file);
   const xhr = new XMLHttpRequest();
   xhr.open('POST','/api/v1/admin/'+rollPath());
@@ -235,10 +252,15 @@ $('roll-file').onchange = () => {
     rollControls('disconnected');rollMessage('Upload connection lost. Check status to see whether the server received the file.');
   };
   xhr.send(body);
-};
+}
 $('roll-replace').onsubmit = async e => {
   e.preventDefault();
-  if ($('save-roll').disabled || preview?.phase !== 'ready') return;
+  if ($('save-roll').disabled) return;
+  if (preview?.phase !== 'ready') {
+    const file = $('roll-file').files[0];
+    if(file) uploadWorkbook(file, new FormData());
+    return;
+  }
   const view=rollView;
   rollControls('connecting');
   rollMessage('Starting replacement…');
@@ -268,6 +290,16 @@ async function initDataTab() {
   buildDataScope();
   if (!dataRefs[0] || dataRefs[0].options.length <= 1) await loadStates();
   await refreshSaved();
+  if(!selectedRoll){
+    const remembered=JSON.parse(sessionStorage.getItem('matdaan-workbook-job')||'null');
+    if(remembered && /^(new|[a-f0-9]{24})$/.test(remembered.target)){
+      selectedRoll={_id:remembered.target};
+      $('roll-replace').hidden=false;
+      $('roll-heading').textContent=remembered.title;
+      rollControls('connecting');
+      pollRoll(++rollView);
+    }
+  }
 }
 
 function syncAfterImport() {
@@ -278,95 +310,21 @@ function syncAfterImport() {
 
 $('data-name-hi')?.addEventListener('input', syncEnglish);
 
-$('data-file')?.addEventListener('change', async () => {
+$('data-form').onsubmit = event => {
+  event.preventDefault();
   const file = $('data-file').files[0];
-  $('accept-exclusions').checked = false;
-  $('accept-exclusions').value = '';
-  $('excluded-label').hidden = true;
-  $('data-preview').hidden = true;
-  $('data-save').disabled = true;
-  if (!file) { note(''); return; }
-  $('data-file').disabled = true;
-  $('data-progress').hidden = false;
-  note('Uploading workbook for review…');
-  try {
-    const body = new FormData();
-    body.set('file', file);
-    const summary = await window.matdaanAdmin.request('imports/inspect', body);
-    if ($('data-file').files[0] !== file) return;
-    $('excluded-label').hidden = !summary.excluded;
-    $('accept-exclusions').value = String(summary.excluded || 0);
-    if (summary.constituency && !$('data-name-hi').value) $('data-name-hi').value = summary.constituency;
-    if (summary.ac_number && !$('data-ac').value) $('data-ac').value = summary.ac_number;
-    syncEnglish();
-    $('data-preview-text').textContent = [
-      summary.rows + ' valid voters',
-      summary.excluded ? summary.excluded + ' excluded (' + Object.entries(summary.issues).map(([k,v])=>v+' '+k).join(', ')+'). Example Excel rows: '+summary.example_rows.join(', ') : '',
-      (summary.parts?.length || 0) + ' parts',
-      summary.state,
-      summary.existing_id ? 'Will update existing records' : 'New import'
-    ].filter(Boolean).join(' · ');
-    $('data-preview').hidden = false;
-    note(dataRefs[0]?.value ? '' : 'Choose state and district above, then save.');
-  } catch {
-    $('data-preview').hidden = true;
-    note('Could not read this workbook. Choose a file to retry.');
-  } finally {
-    $('data-progress').hidden = true;
-    $('data-file').disabled = false;
-    $('data-save').disabled = $('data-preview').hidden;
-  }
-});
-
-$('data-form')?.addEventListener('submit', async e => {
-  e.preventDefault();
-  const btn = $('data-save');
-  if (btn.disabled) return;
-  btn.disabled = true;
-  $('data-file').disabled = true;
-  $('data-progress').hidden = false;
-  note('Saving constituency and importing voters…');
-  try {
-    buildDataScope();
-    const city = dataRefs[1]?.value;
-    const state = dataRefs[0]?.value;
-    const hi = $('data-name-hi').value.trim();
-    const en = $('data-name-en').value.trim() || hi;
-    const file = $('data-file').files[0];
-    if (!state) throw Object.assign(new Error('state'), {reason: 'state'});
-    if (!city) throw Object.assign(new Error('city'), {reason: 'city'});
-    if (!hi || !file) throw Object.assign(new Error('form'), {reason: 'form'});
-    const body = new FormData();
-    body.set('file', file);
-    if (!$('excluded-label').hidden && !$('accept-exclusions').checked) {
-      note('Review the excluded rows before importing.');return;
-    }
-    if ($('accept-exclusions').checked) body.set('accepted_exclusions', $('accept-exclusions').value);
-    body.set('city_id', city);
-    body.set('constituency_name', hi);
-    body.set('name_hi', hi);
-    body.set('name_en', en);
-    if ($('data-ac').value) body.set('ac_number', $('data-ac').value.trim());
-    const saved = await window.matdaanAdmin.request('imports/workbook', body);
-    $('data-form').reset();
-    $('data-preview').hidden = true;
-    await loadStates();
-    syncAfterImport();
-    note('Saved · ' + saved.voters + ' voters · ' + saved.parts + ' parts · ' + (saved.name_hi || saved.name_en));
-  } catch (error) {
-    syncAfterImport();
-    const reason = error?.reason;
-    if (error?.payload?.constituency_id) {
-      note('Constituency saved. It is on the Dashboard and in Clients. The Excel file was not imported — use columns for serial number and voter name.');
-    } else {
-      note(reason === 'state' ? 'Select a state / राज्य चुनें' : reason === 'city' ? 'Select a district / जिला चुनें' : 'Import failed. Check location, names and the Excel file.');
-    }
-  } finally {
-    $('data-progress').hidden = true;
-    $('data-file').disabled = false;
-    btn.disabled = false;
-  }
-});
-
+  if (!file || $('data-save').disabled) return;
+  selectedRoll = {_id:'new'};
+  $('roll-replace').reset();
+  $('roll-replace').hidden = false;
+  $('roll-heading').textContent = 'Import · ' + $('data-name-hi').value.trim();
+  $('roll-replace').scrollIntoView({block:'center'});
+  const body = new FormData();
+  body.set('cityId', $('data-city').value);
+  body.set('nameHi', $('data-name-hi').value.trim());
+  body.set('nameEn', $('data-name-en').value.trim());
+  body.set('acNumber', $('data-ac').value.trim());
+  uploadWorkbook(file,body);
+};
 window.matdaanData = {init: initDataTab};
 document.addEventListener('matdaan-auth', () => initDataTab().catch(fail));

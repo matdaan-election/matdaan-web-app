@@ -1,4 +1,5 @@
 import express from 'express';
+import {isDeepStrictEqual} from 'node:util';
 import mongoose from 'mongoose';
 import multer from 'multer';
 import {existsSync,createReadStream} from 'node:fs';
@@ -9,9 +10,10 @@ import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {once} from 'node:events';
+import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import {Part,Assembly,Voter,ImportJob,Audit,State,City} from './models.js';
-import {digest,normalize,token} from './security.js';
+import {digest,token} from './security.js';
 const worker=fileURLToPath(new URL('../workers/parse_roll.py',import.meta.url));
 const bundledPython=fileURLToPath(new URL('../.parser/bin/python',import.meta.url));
 function pythonBin(){return existsSync(bundledPython)?bundledPython:'python3';}
@@ -26,17 +28,16 @@ async function stageRows(job,iter){
   async function flush(){
     await Voter.insertMany(rows,{ordered:true});
     job.staged+=rows.length;
-    await ImportJob.updateOne({_id:job._id,status:'staging'},{$set:{staged:job.staged}});
+    // Persist the final count with the validated job; a failed batch is discarded.
     rows=[];
   }
   for await(const entry of iter){
     const row={...entry,...scopeOf(job),import_id:job._id};
     delete row._id;delete row.created_at;delete row.updated_at;delete row.__v;
-    for(const field of ['name_hi','name_en','relation_name_hi','relation_name_en','house_no']){
-      if(row[field])row[field+'_normalized']=normalize(row[field]);
-    }
+    // Older imports may contain cached search strings. The directory searches the source fields.
+    for(const field of ['name_hi_normalized','name_en_normalized','relation_name_hi_normalized','relation_name_en_normalized','house_no_normalized'])delete row[field];
     for(const extra of ['constituency','state','lok_sabha','polling_station_name','polling_station_address'])delete row[extra];
-    rows.push(row);if(rows.length===250)await flush();
+    rows.push(row);if(rows.length===1000)await flush();
   }
   if(rows.length)await flush();
 }
@@ -48,6 +49,19 @@ async function* readUpload(path,format,part){
     for await(const line of createInterface({input:proc.stdout}))yield JSON.parse(line);
     if((await done)[0]!==0)throw Object.assign(bad(),{publicError:'workbook_unreadable'});
   }finally{clearTimeout(timeout);proc.kill();await done;}
+}
+async function workbookDigest(path,format){
+  const hash=createHash('sha256').update('app-ready-v1:'+format+':');
+  for await(const chunk of createReadStream(path))hash.update(chunk);
+  return hash.digest('hex');
+}
+function versionOf(parts){
+  return digest(JSON.stringify(parts.map(row=>[row._id,row.data_version,row.active_import_id,row.is_active,row.updated_at])));
+}
+async function rollVersion(assemblyId,session=null){
+  const rows=await Part.find({vidhan_sabha_id:assemblyId}).select('_id data_version active_import_id is_active updated_at')
+    .sort({_id:1}).session(session).lean();
+  return versionOf(rows);
 }
 export function importRoutes(){
   const router=express.Router();
@@ -149,7 +163,7 @@ export function importRoutes(){
     return job?res.json(job.status):res.status(404).json({error:'preview_missing'});
   });
   router.post(route,(req,res,next)=>{
-    if(!id.safeParse(req.params.target).success)return res.sendStatus(400);
+    if(req.params.target!=='new' && !id.safeParse(req.params.target).success)return res.sendStatus(400);
     if(busy)return res.status(429).json({error:'worker_busy'});
     busy=true;
     workbookUpload.single('file')(req,res,err=>{
@@ -160,16 +174,33 @@ export function importRoutes(){
     let stored,job;
     try{
       stored=await storedFile(req);
+      const adding=req.params.target==='new';
+      const destination=adding ? z.object({
+        cityId:id, nameHi:z.string().trim().min(1).max(200),
+        nameEn:z.string().trim().max(200), acNumber:z.string().regex(/^\d{0,5}$/)
+      }).parse(req.body) : null;
       if(replacement)await discard(replacement);
-      job={owner:String(req.account._id),target:req.params.target,dir:stored.dir,
+      job={owner:String(req.account._id),target:req.params.target,destination,dir:stored.dir,
         status:{id:token(),filename:req.file.originalname.slice(0,200),phase:'reading',started:Date.now()}};
       replacement=job;
       res.status(202).json(job.status);
+      job.fileDigest=await workbookDigest(stored.path,stored.fmt);
+      if(!adding && req.body.apply==='1'){
+        const target=await Assembly.findOne({_id:job.target,is_active:true}).select('workbook_receipt').lean();
+        const prior=target?.workbook_receipt;
+        if(prior?.file_digest===job.fileDigest && prior.roll_version===await rollVersion(job.target)){
+          const cleanupPending=await cleanupRetired(job.target);
+          Object.assign(job.status,{phase:'done',unchanged:true,parts:prior.parts,voters:prior.rows,excluded:prior.excluded,cleanup_pending:cleanupPending});
+          await rm(job.dir,{recursive:true,force:true});
+          return;
+        }
+      }
       const summary=await inspectFile(stored.path,stored.fmt,'partition',row=>Object.assign(job.status,row));
       await rm(stored.path,{force:true});
       job.summary=summary;
       Object.assign(job.status,{phase:'ready',rows:summary.rows,parts:summary.parts.length,
         excluded:summary.excluded,examples:summary.example_rows,issues:summary.issues});
+      if(req.body.apply==='1' && !summary.excluded)await completeWorkbook(job,req);
     }catch(error){
       if(!job)throw error;
       Object.assign(job.status,{phase:'failed',error:error.publicError||'workbook_unreadable'});
@@ -191,20 +222,26 @@ export function importRoutes(){
     clearTimeout(job.timer);
     Object.assign(job.status,{phase:'writing',completed:0,voters:0});
     res.status(202).json(job.status);
-    try{
-      const assembly=await Assembly.findOne({_id:job.target,is_active:true});
-      if(!assembly)throw bad();
-      const result=await writeWorkbook(req,assembly,job.dir,job.summary,true,step=>Object.assign(job.status,step));
-      Object.assign(job.status,{phase:'done',voters:result.voters});
-    }catch(error){
-      const quota = error.code===8000 && /quota|space/i.test(error.message||'');
-      Object.assign(job.status,{phase:'failed',error:quota?'database_capacity':'database_write_failed'});
-    }finally{
-      busy=false;
-      expire(job);
-      await rm(job.dir,{recursive:true,force:true});
-    }
+    try{await completeWorkbook(job,req);}
+    finally{busy=false;expire(job);}
   });
+
+  async function completeWorkbook(job,req){
+    Object.assign(job.status,{phase:'writing',completed:0,voters:0});
+    try{
+      const assembly=job.destination
+        ? await mongoose.connection.transaction(session=>ensureAssembly(session,{
+          ...job.destination,name:job.destination.nameHi,summary:job.summary,newOnly:true
+        }))
+        : await Assembly.findOne({_id:job.target,is_active:true});
+      if(!assembly)throw bad();
+      const result=await writeWorkbook(req,assembly,job.dir,job.summary,!job.destination,step=>Object.assign(job.status,step),job.fileDigest);
+      Object.assign(job.status,{phase:'done',voters:result.voters,constituency_id:result.constituency_id,cleanup_pending:result.cleanup_pending});
+    }catch(error){
+      const quota=error.code===8000 && /quota|space/i.test(error.message||'');
+      Object.assign(job.status,{phase:'failed',error:error.publicError||(quota?'database_capacity':'database_write_failed')});
+    }finally{await rm(job.dir,{recursive:true,force:true});}
+  }
   router.post('/inspect',(req,res,next)=>{
     if(busy)return res.status(429).json({error:'worker_busy'});
     busy=true;
@@ -250,24 +287,86 @@ export function importRoutes(){
       }
     }finally{busy=false;if(dir)await rm(dir,{recursive:true,force:true});}
   });
-  async function writeWorkbook(req,assembly,dir,summary,replace,progress){
-    let voters=0;
-    let completed=0;
+  async function writeWorkbook(req,assembly,dir,summary,replace,progress,fileDigest){
+    const before=await Part.find({vidhan_sabha_id:assembly._id}).sort({_id:1}).lean();
+    const remaining=new Map(before.map(part=>[part.part_no,part]));
+    const active=await ImportJob.find({_id:{$in:before.map(part=>part.active_import_id).filter(Boolean)},status:'active'})
+      .select('source_digest').lean();
+    const digests=new Map(active.map(job=>[String(job._id),job.source_digest]));
+    const operations=[], prepared=[];
+    let voters=0,completed=0;
     for(const group of summary.parts){
       const partNo=group.part_no;
-      const station={
+      const part=remaining.get(partNo);
+      remaining.delete(partNo);
+      if(part && !part.is_active)throw bad();
+      const meta={
         polling_station_name:group.name||group.workbook_summary?.station||(summary.parts.length===1 && summary.polling_station_name)||('Part '+partNo),
-        polling_station_address:group.address||(summary.parts.length===1 && summary.polling_station_address)||''
+        polling_station_address:group.address||(summary.parts.length===1 && summary.polling_station_address)||'',
+        workbook_summary:group.workbook_summary??null
       };
-      const source=join(dir,'part-'+group.source_part+'.jsonl');
       progress?.({part:partNo,completed,voters});
-      voters+=await stagePart(req,assembly,partNo,source,group,station);
+      const sameRows=part && part.total_voters===group.count && digests.get(String(part.active_import_id))===group.digest;
+      if(!sameRows){
+        const source=join(dir,'part-'+group.source_part+'.jsonl');
+        const job=await stagePart(req,assembly,part,source,group,meta);
+        prepared.push(job._id);
+        Object.assign(meta,{active_import_id:job._id,total_voters:group.count});
+        if(!part){
+          operations.push({insertOne:{document:{state_id:assembly.state_id,city_id:assembly.city_id,vidhan_sabha_id:assembly._id,_id:job.part_id,
+            ...meta,part_no:partNo,data_version:1,is_active:true}}});
+        }
+      }
+      if(part && Object.entries(meta).some(([key,value])=>!isDeepStrictEqual(part[key]??null,value))){
+        operations.push({updateOne:{filter:{_id:part._id,data_version:part.data_version},
+          update:{$set:meta,$inc:{data_version:1}}}});
+      }
+      voters+=group.count;
       progress?.({part:partNo,completed:++completed,voters});
     }
-    if(replace && summary.parts.length)await purgeReplaced(assembly._id,summary.parts.map(item=>item.part_no));
-    return {constituency_id:assembly._id,name_en:assembly.name_en,name_hi:assembly.name_hi,parts:summary.parts.length,voters};
+    if(replace){
+      for(const part of remaining.values()){
+        operations.push({deleteOne:{filter:{_id:part._id,data_version:part.data_version}}});
+      }
+    }
+    // Voter batches are immutable. Publish all part pointers in one short transaction.
+    if(operations.length || fileDigest)await mongoose.connection.transaction(async session=>{
+      if(versionOf(before)!==await rollVersion(assembly._id,session))throw Object.assign(bad(),{publicError:'roll_changed'});
+      if(operations.length){
+        const result=await Part.bulkWrite(operations,{session});
+        if(result.insertedCount+result.matchedCount+result.deletedCount!==operations.length)throw bad();
+      }
+      if(prepared.length){
+        const jobs=await ImportJob.updateMany({_id:{$in:prepared},status:'preview'},{$set:{status:'active'}},{session});
+        if(jobs.modifiedCount!==prepared.length)throw bad();
+      }
+      if(fileDigest){
+        const receipt={file_digest:fileDigest,roll_version:await rollVersion(assembly._id,session),
+          rows:voters,parts:summary.parts.length,excluded:summary.excluded};
+        await Assembly.updateOne({_id:assembly._id},{$set:{workbook_receipt:receipt}},{session});
+      }
+      await Audit.create([{action:'workbook.activate',target_id:assembly._id,actor_id:req.account._id}],{session});
+    });
+    const cleanupPending=await cleanupRetired(assembly._id);
+    return {constituency_id:assembly._id,name_en:assembly.name_en,name_hi:assembly.name_hi,
+      parts:summary.parts.length,voters,cleanup_pending:cleanupPending};
   }
-  async function ensureAssembly(session,{constituencyId,cityId,name,nameEn,nameHi,acNumber,summary}){
+  async function cleanupRetired(assemblyId){
+    // Only versions that were already published are eligible. Read live pointers afterwards.
+    try{
+      const published=await ImportJob.distinct('_id',{vidhan_sabha_id:assemblyId,status:'active'});
+      const live=new Set((await Part.distinct('active_import_id',{vidhan_sabha_id:assemblyId})).map(String));
+      const retired=published.filter(id=>!live.has(String(id)));
+      if(retired.length){
+        await Voter.deleteMany({vidhan_sabha_id:assemblyId,import_id:{$in:retired}});
+        await ImportJob.deleteMany({_id:{$in:retired},status:'active'});
+      }
+      return false;
+    }catch{
+      return true;
+    }
+  }
+  async function ensureAssembly(session,{constituencyId,cityId,name,nameEn,nameHi,acNumber,summary,newOnly=false}){
     if(constituencyId){
       const chosen=await Assembly.findById(constituencyId).session(session);
       if(!chosen)throw bad();
@@ -282,6 +381,7 @@ export function importRoutes(){
       if(!en&&!hi)throw bad();
       const matches=await Assembly.find({city_id:cityId,$or:[{name_en:sameName(en)},{name_hi:sameName(hi)}]}).session(session);
       if(matches.length){
+        if(newOnly && matches.some(item=>item.is_active))throw Object.assign(bad(),{publicError:'constituency_exists'});
         const chosen=matches.find(item=>item.is_active)||matches[0];
         if(!chosen.is_active)await Assembly.updateOne({_id:chosen._id},{$set:{is_active:true}},{session});
         return chosen;
@@ -320,35 +420,19 @@ export function importRoutes(){
     const [created]=await Model.create([doc],{session});
     return created;
   }
-  async function purgeReplaced(assemblyId,partNos){
-    const keep=new Set(partNos.map(Number));
-    const parts=await Part.find({vidhan_sabha_id:assemblyId});
-    for(const part of parts){
-      if(!keep.has(part.part_no)){
-        await Voter.deleteMany({part_id:part._id});
-        await ImportJob.deleteMany({part_id:part._id});
-        await Part.deleteOne({_id:part._id});
-      }else if(part.active_import_id){
-        await Voter.deleteMany({part_id:part._id,import_id:{$ne:part.active_import_id}});
-        await ImportJob.deleteMany({part_id:part._id,_id:{$ne:part.active_import_id}});
-      }
-    }
-  }
-  async function stagePart(req,assembly,partNo,source,group,station){
+  async function stagePart(req,assembly,part,source,group,station){
+    const partNo=group.part_no;
     const scope={state_id:assembly.state_id,city_id:assembly.city_id,vidhan_sabha_id:assembly._id};
-    const part=await Part.findOne({...scope,part_no:partNo}).lean();
-    if(part && part.is_active===false)throw bad();
     const mode=part?'replace':'create';
     const match={vidhan_sabha_id:assembly._id,part_no:partNo,base_version:part?.data_version??0,source_digest:group.digest,mode};
     const prior=await ImportJob.findOne(match);
-    if(prior?.status==='active')return prior.staged;
     let job=prior;
     if(prior?.status==='failed'){
       job=await ImportJob.findOneAndUpdate({_id:prior._id,status:'failed'},{$set:{status:'staging',staged:0,source_count:0,workbook_summary:group.workbook_summary,polling_station_name:station.polling_station_name,polling_station_address:station.polling_station_address}},{new:true});
       if(!job)throw bad();
       await Voter.deleteMany({import_id:job._id,part_id:job.part_id});
     }else if(prior?.status==='preview'){
-      return activateStaged(req,prior);
+      return prior;
     }else if(prior)throw bad();
     else job=await ImportJob.create({...match,...scope,actor_id:req.account._id,part_id:part?._id??new mongoose.Types.ObjectId(),status:'staging',workbook_summary:group.workbook_summary,polling_station_name:station.polling_station_name,polling_station_address:station.polling_station_address});
     try{
@@ -359,33 +443,13 @@ export function importRoutes(){
       }finally{stream.destroy();}
       job.source_count=group.count;
       if(job.source_count!==job.staged)throw bad();
-      if(await Voter.countDocuments({import_id:job._id,part_id:job.part_id})!==job.staged)throw bad();
       job.status='preview';await job.save();
-      return activateStaged(req,job);
+      return job;
     }catch(error){
       await ImportJob.updateOne({_id:job._id},{$set:{status:'failed'}});
       await Voter.deleteMany({part_id:job.part_id,import_id:job._id});
       throw error;
     }
-  }
-  async function activateStaged(req,job){
-    return mongoose.connection.transaction(async session=>{
-      const current=await ImportJob.findById(job._id).session(session);
-      if(!current)throw bad();
-      if(current.status==='active')return current.staged;
-      if(current.status!=='preview')throw bad();
-      const meta={workbook_summary:current.workbook_summary??null,active_import_id:current._id,total_voters:current.staged,data_version:current.base_version+1,is_active:true,polling_station_name:current.polling_station_name,polling_station_address:current.polling_station_address};
-      if(current.mode==='create'){
-        const location=scopeOf(current);delete location.part_id;
-        await Part.create([{...location,...meta,_id:current.part_id,part_no:current.part_no}],{session});
-      }else{
-        const updated=await Part.updateOne({_id:current.part_id,data_version:current.base_version},{$set:meta},{session});
-        if(updated.modifiedCount!==1)throw bad();
-      }
-      current.status='active';await current.save({session});
-      await Audit.create([{action:'import.activate',target_id:current._id,actor_id:req.account._id}],{session});
-      return current.staged;
-    });
   }
   router.get('/:id',async(req,res)=>{
     const job=await ImportJob.findById(id.parse(req.params.id));if(!job)throw bad();

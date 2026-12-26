@@ -168,3 +168,33 @@ body.client-page.portal-active:not(.night) #site-header h1,body.client-page.port
 
 .survey-panel .survey-consent {display:flex;align-items:flex-start;gap:.6rem;margin-top:1rem;color:var(--ink);line-height:1.5}
 .survey-panel .survey-consent input {flex:0 0 auto;width:1rem;height:1rem;margin:.2rem 0;accent-color:var(--navy)}
+
+.search-tip {margin:.75rem 0 0;color:var(--muted);font-size:.875rem}
+@media screen {
+  #detail-dialog[open], #slip-dialog[open] {
+    position:fixed;inset:0;display:grid;grid-template-rows:auto minmax(0,1fr);
+    margin:0;padding:0;width:100%;max-width:none;height:100vh;height:100dvh;max-height:none;
+    border:0;border-radius:0;background:var(--wash);overflow:hidden;
+  }
+  #detail-dialog[open] {grid-template-rows:auto minmax(0,1fr) auto}
+  #detail-dialog .dialog-body, #slip-dialog .dialog-body {
+    width:100%;max-height:none;min-height:0;overflow:auto;overscroll-behavior:contain;
+    padding:clamp(1rem,3vw,2.25rem) max(1rem,calc((100% - 58rem)/2));
+  }
+  #detail-dialog .dialog-head, #slip-dialog .dialog-head, #detail-dialog .dialog-foot {
+    padding-inline:max(1rem,calc((100% - 58rem)/2));
+  }
+  #detail-dialog .dialog-head h2 {margin:.15rem 0;overflow-wrap:anywhere}
+  #detail-dialog .survey-panel {margin:0 0 1rem}
+  #slip-dialog .slip-body {padding-bottom:max(1.25rem,env(safe-area-inset-bottom))}
+  @media (min-width:900px) {
+    #slip-dialog .slip-body {display:grid;grid-template-columns:minmax(0,1.5fr) minmax(16rem,1fr);gap:1.25rem;align-content:start;align-items:start}
+    #slip-dialog .slip-preview {grid-row:span 2}
+    #slip-dialog .slip-actions {display:grid;grid-template-columns:1fr;margin:0}
+  }
+}
+
+.survey-options .survey-field {display:grid;align-content:start;flex:1 1 15rem;background:transparent;border:0;padding:.35rem 0;cursor:auto}
+.survey-field :is(input,select,textarea) {width:100%;margin:0;padding:.65rem;border:1px solid var(--line);border-radius:.65rem;color:var(--ink);background:var(--paper)}
+.survey-panel details {margin-top:1rem;border-top:1px solid var(--line);padding-top:.75rem}
+.survey-panel li {overflow-wrap:anywhere}

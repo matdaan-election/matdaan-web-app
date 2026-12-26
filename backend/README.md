@@ -54,10 +54,14 @@ Before a real-data rollout, verify source-system authorization and take a protec
 
 Run node src/validators.js with a temporary database-scoped migration credential that has collMod on matdaan, after schema review and before production records are accepted. The normal web credential only needs readWrite. The script applies database-level validators separately from Mongoose validation. Verify the database options with listCollections before enabling imports for live data.
 
+## Workbook updates
+
+The admin submits the workbook once when adding or replacing a constituency. The background job reports upload, sheet-reading and database progress. If rows need exclusion, the same uploaded file is held for review. A matching workbook receipt on the assembly skips processing when the saved roll is still current. Changed files reuse unchanged polling parts. The importer stages voter batches and publishes the new part pointers together in a MongoDB transaction.
+
 ## Field surveys
 
-The survey section in Voter Details requires a client whose `survey_enabled` flag is true. New and existing clients default to disabled. Access is checked against the signed-in client, its assigned polling parts and the current workbook on every request. Clients must confirm the voter voluntarily supplied the answers before saving.
+In Admin → Clients, edit a subscription, enable field surveys, choose its allowed fields and save. The assigned client can add voluntary responses from Voter Details. The server checks the active client, polling assignment, workbook and allowed fields. Workbook import never populates survey answers.
 
-Survey responses use a separate `voter_surveys` collection. The unique index covers the client, part and voter key. An exact EPIC match in the same part preserves the response across workbook replacements. A row without an EPIC is tied to its current imported ID. The revision detects concurrent edits. Deleting a client removes its survey records.
+Each save appends to `survey_entries`. A unique client and submission ID makes retries idempotent. Recent responses and any existing `voter_surveys` record remain readable for permitted fields. Entries follow an exact EPIC match within the same part. Records with no EPIC stay attached to the original imported row. Deleting a client removes its surveys.
 
-Save stores an offline draft on that device. Reopen the same voter and choose Save while connected to sync. The interface confirms a server save only after the API responds. Sign-out clears local drafts.
+An offline save keeps a draft on that device. Reopen the voter and save online to sync. Signing out clears local drafts.

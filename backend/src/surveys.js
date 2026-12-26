@@ -1,17 +1,20 @@
+import {isDeepStrictEqual} from 'node:util';
+import {assignedFields} from './survey-fields.js';
 import {Router} from 'express';
 import {z} from 'zod';
-import {Part, Survey, Voter} from './models.js';
+import {Part, Survey, SurveyEntry, Voter} from './models.js';
 import {partFilter} from './security.js';
 
 const voterId = z.string().regex(/^[a-f0-9]{24}$/);
-const answers = z.strictObject({
-  reported_shifted: z.boolean(),
-  reported_deceased: z.boolean(),
-  slip_printed: z.boolean()
-});
-const update = z.strictObject({voluntary: z.literal(true), revision: z.int().nonnegative(), answers});
-const empty = {reported_shifted: false, reported_deceased: false, slip_printed: false};
-
+function answerSchema(field) {
+  switch(field.type) {
+    case 'checkbox': return z.literal(true);
+    case 'date': return z.iso.date();
+    case 'tel': return z.string().trim().regex(/^\+?[0-9 ()-]{6,20}$/);
+    case 'select': return z.enum(field.options);
+    default: return z.string().trim().min(1).max(field.type==='textarea'?1000:160);
+  }
+}
 export function surveyRoutes() {
   const router = Router();
   router.use('/voters/:id/survey', async (req, res, next) => {
@@ -30,23 +33,34 @@ export function surveyRoutes() {
     };
     next();
   });
-  router.get('/voters/:id/survey', async (_req, res) => {
-    const survey = await Survey.findOne(res.locals.surveyScope).select('answers revision -_id').lean();
-    res.json(survey || {revision: 0, answers: empty});
+  router.get('/voters/:id/survey', async (req, res) => {
+    const scope=res.locals.surveyScope;
+    const fields=assignedFields(req.account);
+    const [entries,legacy]=await Promise.all([
+      SurveyEntry.find(scope).select('answers created_at -_id').sort({created_at:-1}).limit(10).lean(),
+      Survey.findOne(scope).select('answers updated_at -_id').lean()
+    ]);
+    if(legacy)entries.push({answers:legacy.answers,created_at:legacy.updated_at});
+    const history=entries.map(entry=>({created_at:entry.created_at,
+      answers:Object.fromEntries(fields.filter(f=>entry.answers[f.name]!==undefined && entry.answers[f.name]!==false)
+        .map(f=>[f.name,entry.answers[f.name]]))})).filter(entry=>Object.keys(entry.answers).length);
+    res.json({fields,history});
   });
   router.post('/voters/:id/survey', async (req, res) => {
-    const input = update.parse(req.body);
-    const scope = res.locals.surveyScope;
-    const conflict = () => res.status(409).json({error: 'survey_changed'});
-    if (input.revision === 0) {
-      try { await Survey.create({...scope, revision: 1, voluntary: true, answers: input.answers}); }
-      catch (error) { if (error.code === 11000) return conflict(); throw error; }
-    } else {
-      const result = await Survey.updateOne({...scope, revision: input.revision},
-        {$set: {answers: input.answers, voluntary: true}, $inc: {revision: 1}}, {runValidators: true});
-      if (!result.matchedCount) return conflict();
+    const fields=assignedFields(req.account);
+    const answers=z.strictObject(Object.fromEntries(fields.map(f=>[f.name,answerSchema(f).optional()])))
+      .refine(value=>Object.keys(value).length>0);
+    const input=z.strictObject({submission_id:z.uuid(),voluntary:z.literal(true),answers}).parse(req.body);
+    const scope=res.locals.surveyScope;
+    try {
+      await SurveyEntry.create({...scope,...input});
+      res.status(201).json({saved:true});
+    } catch(error) {
+      if(error.code!==11000)throw error;
+      const prior=await SurveyEntry.findOne({...scope,submission_id:input.submission_id}).select('answers').lean();
+      if(!prior || !isDeepStrictEqual(prior.answers,input.answers))return res.status(409).json({error:'different_submission'});
+      res.json({saved:true});
     }
-    res.json({revision: input.revision + 1, answers: input.answers});
   });
   return router;
 }

@@ -1,3 +1,4 @@
+import {surveyFields} from './survey-fields.js';
 import express from 'express';
 import {issueSlipCode} from './slips.js';
 import {saveImage} from './media.js';
@@ -5,7 +6,7 @@ import {importRoutes} from './imports.js';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import {z} from 'zod';
-import {State,City,Assembly,Part,Client,Admin,Audit,ImportJob,Survey,Asset,ClientSession,SlipGrant} from './models.js';
+import {State,City,Assembly,Part,Client,Admin,Audit,ImportJob,Survey,SurveyEntry,Asset,ClientSession,SlipGrant} from './models.js';
 import {clientCredentials} from './credentials.js';
 const id=z.string().regex(/^[a-f0-9]{24}$/), label=z.string().trim().min(1).max(200);
 const common={name_en:label,name_hi:label};
@@ -64,12 +65,14 @@ export function management(clientOrigin){
     if(Number.isNaN(date.getTime())||date<=new Date())reject();
     return date;
   }
-  const details={client_name:label,expires_at:z.iso.datetime(),campaign_title:z.string().trim().max(200).optional(),helpline:z.string().trim().max(40).optional()};
+  const selectedFields=z.array(z.enum(surveyFields.map(f=>f.name))).min(1).max(surveyFields.length);
+  router.get('/survey-fields',(_req,res)=>res.json(surveyFields));
+  const details={survey_fields:selectedFields.optional(),survey_enabled:z.boolean().optional(),client_name:label,expires_at:z.iso.datetime(),campaign_title:z.string().trim().max(200).optional(),helpline:z.string().trim().max(40).optional()};
   async function buildClient(session,assembly,input){
     const keys = await issueKey(session);
     const [doc] = await Client.create([{
       ...ancestry(assembly,'vidhan_sabha_id'), ...keys,
-      client_name:input.client_name, expires_at:future(input.expires_at),
+      survey_fields:input.survey_fields,survey_enabled:input.survey_enabled===true,client_name:input.client_name, expires_at:future(input.expires_at),
       campaign_title:input.campaign_title||'', helpline:input.helpline||'',
       part_access_mode:'all', assigned_part_ids:[], is_enabled:true
     }],{session});
@@ -90,7 +93,7 @@ export function management(clientOrigin){
   });
   router.get('/clients',async(req,res)=>{
     const {after}=z.strictObject({after:id.optional()}).parse(req.query);
-    const rows=await Client.find(after?{_id:{$gt:after}}:{}).select('client_name is_enabled expires_at subscription_key access_token vidhan_sabha_id campaign_title helpline adv_banner_enabled').sort({_id:1}).limit(101).lean();
+    const rows=await Client.find(after?{_id:{$gt:after}}:{}).select('survey_fields survey_enabled client_name is_enabled expires_at subscription_key access_token vidhan_sabha_id campaign_title helpline adv_banner_enabled').sort({_id:1}).limit(101).lean();
     const assemblies=await Assembly.find({_id:{$in:rows.map(row=>row.vidhan_sabha_id)}}).select('name_en name_hi ac_number').lean();
     const byId=new Map(assemblies.map(row=>[String(row._id),row]));
     res.json({items:rows.slice(0,100).map(({access_token,...row})=>({...row,access_url:access_token?accessUrl(access_token):null,constituency:byId.get(String(row.vidhan_sabha_id))||null})),next:rows.length>100?rows[99]._id:null});
@@ -167,11 +170,11 @@ export function management(clientOrigin){
   });
   router.post('/clients/:id/profile',async(req,res)=>{
     const clientId=id.parse(req.params.id);
-    const input=z.strictObject({client_name:label.optional(),campaign_title:z.string().trim().max(200).optional(),helpline:z.string().trim().max(40).optional(),expires_at:z.iso.datetime().optional(),rotate_key:z.boolean().optional(),parent:id.optional()}).parse(req.body);
+    const input=z.strictObject({survey_fields:selectedFields.optional(),survey_enabled:z.boolean().optional(),client_name:label.optional(),campaign_title:z.string().trim().max(200).optional(),helpline:z.string().trim().max(40).optional(),expires_at:z.iso.datetime().optional(),rotate_key:z.boolean().optional(),parent:id.optional()}).parse(req.body);
     if(input.expires_at)future(input.expires_at);
     await mutate(req,res,'client.profile',async session=>{
       const $set={};
-      for(const field of ['client_name','campaign_title','helpline'])if(input[field]!==undefined)$set[field]=input[field];
+      for(const field of ['client_name','campaign_title','helpline','survey_enabled','survey_fields'])if(input[field]!==undefined)$set[field]=input[field];
       if(input.expires_at)$set.expires_at=new Date(input.expires_at);
       if(input.rotate_key)Object.assign($set,await issueKey(session));
       if(input.parent){
@@ -217,6 +220,7 @@ export function management(clientOrigin){
     await mutate(req,res,'client.delete',async session=>{
       const client=await Client.findById(clientId).session(session);
       if(!client)reject();
+      await SurveyEntry.deleteMany({client_id:clientId}).session(session);
       await Survey.deleteMany({client_id:clientId}).session(session);
       await SlipGrant.deleteMany({client_id:clientId}).session(session);
       await ClientSession.deleteMany({owner_id:clientId}).session(session);

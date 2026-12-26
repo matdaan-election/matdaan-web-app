@@ -1,3 +1,4 @@
+import {assignedFields} from './survey-fields.js';
 import {surveyRoutes} from './surveys.js';
 import express from 'express';
 import {redeemSlip} from './slips.js';
@@ -128,7 +129,7 @@ export function buildApp({adminOrigin,clientOrigin}){
         const parts=await Part.find(partFilter(req.account)).select('part_no polling_station_name polling_station_address total_voters data_version workbook_summary').sort({part_no:1}).limit(2000).lean();
         const assembly=await Assembly.findById(req.account.vidhan_sabha_id).select('name_en name_hi ac_number').lean();
         res.json({
-          client_id:req.account._id,survey_enabled:req.account.survey_enabled === true,client_name:req.account.client_name,campaign_title:req.account.campaign_title||'',slogan:req.account.slogan||'',helpline:req.account.helpline||'',adv_banner_caption:req.account.adv_banner_caption||'',
+          client_id:req.account._id,survey_enabled:req.account.survey_enabled === true,survey_fields:assignedFields(req.account),client_name:req.account.client_name,campaign_title:req.account.campaign_title||'',slogan:req.account.slogan||'',helpline:req.account.helpline||'',adv_banner_caption:req.account.adv_banner_caption||'',
           expires_at:req.account.expires_at,banner:Boolean(req.account.adv_banner_enabled),
           constituency:assembly?.name_hi||assembly?.name_en||'',constituency_en:assembly?.name_en||'',ac_number:assembly?.ac_number??null,
           version:parts.reduce((sum,part)=>sum+(part.data_version||0)*100000+(part.total_voters||0),0),

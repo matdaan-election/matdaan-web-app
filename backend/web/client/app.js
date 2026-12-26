@@ -221,12 +221,19 @@ function watchSession() {
   });
   events.onerror = () => events.close();
 }
-function rowMatchesQuery(row, query) {
-  if (!query) return true;
+function buildSearch(input) {
+  const query = norm(input);
+  if (!query) return () => true;
   const pair = /^(\d+)\s*[:·/]\s*(\d+)$/.exec(query) || /^(\d+)\s+(\d+)$/.exec(query);
-  if (pair) return Number(row.part_no) === Number(pair[1]) && Number(row.sr_no) === Number(pair[2]);
-  const blob = [row.name_hi, row.name_en, row.epic_no, row.house_no, row.sr_no, row.relation_name_hi, row.relation_name_en, row.relation_type].map(norm).join(' ');
-  return blob.includes(query);
+  if (pair) return row => Number(row.part_no) === Number(pair[1]) && Number(row.sr_no) === Number(pair[2]);
+  const words = query.split(/\s+/u);
+  return row => {
+    const voter = norm([row.name_hi, row.name_en].join(' '));
+    const relative = norm([row.relation_name_hi, row.relation_name_en].join(' '));
+    if (words.every(word => relative.includes(word))) return true;
+    if (voter.includes(words[0]) && words.every(word => voter.includes(word) || relative.includes(word))) return true;
+    return [row.epic_no, row.house_no, row.sr_no, row.relation_type].some(value => norm(value).includes(query));
+  };
 }
 function activeFilters() {
   return {
@@ -238,7 +245,7 @@ function activeFilters() {
   };
 }
 function runSearch() {
-  const query = norm($('query').value);
+  const matchesQuery = buildSearch($('query').value);
   const filters = activeFilters();
   const count = [filters.part, filters.section, filters.gender, filters.ageGroup, filters.sort !== 'sr'].filter(Boolean).length;
   $('filter-count').textContent = count ? String(count) : '';
@@ -248,7 +255,7 @@ function runSearch() {
     if (filters.gender === 'male' && !isMale(row)) return false;
     if (filters.gender === 'female' && !isFemale(row)) return false;
     if (filters.ageGroup && row.age_group !== filters.ageGroup) return false;
-    if (!rowMatchesQuery(row, query)) return false;
+    if (!matchesQuery(row)) return false;
     return true;
   });
   if (filters.sort === 'name') {
@@ -340,6 +347,7 @@ function detailRow(label, value, className = '') {
 }
 function openDetail(row) {
   activeRow = row;
+  $('detail-name').textContent = [row.name_hi, row.name_en].filter(Boolean).join(' / ') || 'Voter Details';
   $('detail-kicker').textContent = 'क्र.सं. #' + row.sr_no + (row.epic_no ? ' • EPIC: ' + row.epic_no : '');
   const table = document.createElement('table');
   table.className = 'detail-table';
@@ -366,7 +374,19 @@ function openDetail(row) {
   table.append(body);
   const wrap = $('detail-body');
   wrap.replaceChildren(table);
-  if (row.id && pack?.client_id && pack.survey_enabled === true) wrap.append(voterSurvey(row.id, pack.client_id));
+  if (row.id && pack?.client_id && pack.survey_enabled === true) {
+    wrap.prepend(voterSurvey(row.id, pack.client_id, pack.survey_fields));
+  } else {
+    const notice = document.createElement('section');
+    notice.className = 'survey-panel';
+    const title = document.createElement('h3');
+    title.textContent = 'Survey / सर्वेक्षण';
+    const note = document.createElement('p');
+    note.textContent = 'Ask your administrator to enable field surveys for this subscription, then refresh the directory.';
+    notice.append(title, note);
+    wrap.prepend(notice);
+  }
+  wrap.scrollTop = 0;
   const family = familyMembers(row);
   if (family.length) {
     const block = document.createElement('div');
@@ -687,7 +707,14 @@ readPack().then(async saved => {
     else {
       const meta = await api('/directory/meta');
       if (String(meta.client_id) !== String(saved.client_id) || meta.version !== saved.version || meta.expires_at !== saved.expires_at) showDirectory(await syncDirectory());
-      else if (meta.survey_enabled !== saved.survey_enabled || meta.campaign_title !== saved.campaign_title || meta.helpline !== saved.helpline || meta.slogan !== saved.slogan || Boolean(meta.banner) !== Boolean(saved.bannerUrl)) showDirectory(await syncDirectory());
+      else if (meta.campaign_title !== saved.campaign_title || meta.helpline !== saved.helpline || meta.slogan !== saved.slogan || Boolean(meta.banner) !== Boolean(saved.bannerUrl)) showDirectory(await syncDirectory());
+      else if (meta.survey_enabled !== saved.survey_enabled || JSON.stringify(meta.survey_fields)!==JSON.stringify(saved.survey_fields)) {
+        const {records: cachedRows, ...updated} = saved;
+        updated.survey_enabled = meta.survey_enabled;
+        updated.survey_fields = meta.survey_fields;
+        await withStore('readwrite', store => store.put(updated, 'meta'));
+        showDirectory({...updated, records: cachedRows});
+      }
     }
     watchSession();
   } catch {
