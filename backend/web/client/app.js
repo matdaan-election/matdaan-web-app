@@ -11,8 +11,12 @@ const pageSize = 30;
 
 function db() {
   return new Promise((resolve, reject) => {
-    const open = indexedDB.open('matdaan-directory', 1);
-    open.onupgradeneeded = () => open.result.createObjectStore('pack');
+    const open = indexedDB.open('matdaan-directory', 2);
+    open.onupgradeneeded = () => {
+      for (const name of ['pack', 'surveyDrafts']) {
+        if (!open.result.objectStoreNames.contains(name)) open.result.createObjectStore(name);
+      }
+    };
     open.onsuccess = () => resolve(open.result);
     open.onerror = () => reject(open.error);
   });
@@ -62,7 +66,16 @@ async function savePack(meta, rows) {
   database.close();
 }
 async function clearPack() {
-  await withStore('readwrite', store => store.clear());
+  const database = await db();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = database.transaction(['pack', 'surveyDrafts'], 'readwrite');
+      tx.objectStore('pack').clear();
+      tx.objectStore('surveyDrafts').clear();
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally { database.close(); }
   pack = null;
   records = [];
 }
@@ -353,6 +366,7 @@ function openDetail(row) {
   table.append(body);
   const wrap = $('detail-body');
   wrap.replaceChildren(table);
+  if (row.id && pack?.client_id && pack.survey_enabled === true) wrap.append(voterSurvey(row.id, pack.client_id));
   const family = familyMembers(row);
   if (family.length) {
     const block = document.createElement('div');
@@ -620,6 +634,7 @@ $('logout').onclick = async () => {
 $('offline-entry').onclick = () => { if (usable(pack)) showDirectory({...pack, records}); };
 $('gate').onsubmit = async event => {
   event.preventDefault();
+  if (invalidLink) { message(linkHelp); return; }
   const button = event.target.querySelector('button');
   button.disabled = true;
   message('');
@@ -648,12 +663,22 @@ function network() {
 window.addEventListener('online', network);
 window.addEventListener('offline', network);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+// Pasting a private link into an already-open portal can be a hash-only navigation.
+window.addEventListener('hashchange', () => {
+  if (new URLSearchParams(location.hash.slice(1)).has('access')) location.reload();
+});
 const incoming = new URL(location.href);
-let accessLink = new URLSearchParams(incoming.hash.slice(1)).get('access');
+const accessValues = new URLSearchParams(incoming.hash.slice(1)).getAll('access');
+// Older admin panels copied a URL and a labelled key together.
+let accessLink = accessValues.length === 1
+  ? /^([A-Za-z0-9_-]{43})(?:\s*Key:\s*[0-9]{4})?$/i.exec(accessValues[0].trim())?.[1]
+  : null;
+const invalidLink = accessValues.length > 0 && !accessLink;
+const linkHelp = 'This private link is incomplete. Copy the private link again from your administrator.';
 if (incoming.search || incoming.hash) history.replaceState(null, '', location.pathname);
 network();
 readPack().then(async saved => {
-  if (accessLink) { showGate(); return; }
+  if (invalidLink || accessLink) { showGate(invalidLink ? linkHelp : ''); return; }
   if (usable(saved)) { pack = saved; records = saved.records; showDirectory(saved); }
   try {
     await api('/session');
@@ -662,7 +687,7 @@ readPack().then(async saved => {
     else {
       const meta = await api('/directory/meta');
       if (String(meta.client_id) !== String(saved.client_id) || meta.version !== saved.version || meta.expires_at !== saved.expires_at) showDirectory(await syncDirectory());
-      else if (meta.campaign_title !== saved.campaign_title || meta.helpline !== saved.helpline || meta.slogan !== saved.slogan || Boolean(meta.banner) !== Boolean(saved.bannerUrl)) showDirectory(await syncDirectory());
+      else if (meta.survey_enabled !== saved.survey_enabled || meta.campaign_title !== saved.campaign_title || meta.helpline !== saved.helpline || meta.slogan !== saved.slogan || Boolean(meta.banner) !== Boolean(saved.bannerUrl)) showDirectory(await syncDirectory());
     }
     watchSession();
   } catch {

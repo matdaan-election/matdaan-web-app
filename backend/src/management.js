@@ -5,7 +5,7 @@ import {importRoutes} from './imports.js';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import {z} from 'zod';
-import {State,City,Assembly,Part,Client,Admin,Audit,ImportJob,Asset,ClientSession,SlipGrant} from './models.js';
+import {State,City,Assembly,Part,Client,Admin,Audit,ImportJob,Survey,Asset,ClientSession,SlipGrant} from './models.js';
 import {clientCredentials} from './credentials.js';
 const id=z.string().regex(/^[a-f0-9]{24}$/), label=z.string().trim().min(1).max(200);
 const common={name_en:label,name_hi:label};
@@ -217,6 +217,7 @@ export function management(clientOrigin){
     await mutate(req,res,'client.delete',async session=>{
       const client=await Client.findById(clientId).session(session);
       if(!client)reject();
+      await Survey.deleteMany({client_id:clientId}).session(session);
       await SlipGrant.deleteMany({client_id:clientId}).session(session);
       await ClientSession.deleteMany({owner_id:clientId}).session(session);
       await Asset.deleteMany({client_id:clientId}).session(session);

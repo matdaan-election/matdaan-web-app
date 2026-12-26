@@ -7,6 +7,7 @@
   <title>Matdaan Admin</title>
   <link rel="stylesheet" href="/assets/matdaan.css">
   <script defer src="/admin/manage.js"></script>
+  <script defer src="/admin/clients.js"></script>
   <script defer src="/admin/constituency.js"></script>
   <script defer src="/assets/access.js"></script>
 </head>
@@ -107,9 +108,10 @@
         </section>
         <section class="card" id="client-result" hidden>
           <h2>Client access</h2>
-          <p id="result-key"></p>
+          <p>Subscription key · <strong id="result-key"></strong></p>
           <p id="result-link"></p>
-          <button type="button" id="copy-result">Copy</button>
+          <button type="button" id="copy-result">Copy private link</button>
+          <button type="button" id="copy-key" class="secondary">Copy key</button>
         </section>
         <section class="card">
           <div class="portal-heading">
