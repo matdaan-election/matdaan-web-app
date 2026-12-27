@@ -11,6 +11,8 @@
   function navigate(next, focus = true) {
     if (!screens[next]) return;
     screen = next;
+    $('site-header').classList.toggle('dashboard-header',next==='home');
+    $('dashboard-banner').hidden=next!=='home';
     document.querySelectorAll('[data-view]').forEach(panel => { panel.hidden = panel.dataset.view !== next; });
     for (const button of $('workspace-nav').children) {
       if (button.dataset.go === next) button.setAttribute('aria-current', 'page');

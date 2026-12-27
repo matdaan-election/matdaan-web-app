@@ -115,11 +115,14 @@ function partLine(saved) {
   return parts.length + ' polling parts';
 }
 function showGate(text) {
+  stopSearchWorker();
   document.dispatchEvent(new Event('matdaan-close'));
   document.body.classList.remove('portal-active');
   $('app').hidden = true;
   $('gate').hidden = false;
   $('logout').hidden = true;
+  $('site-header').classList.remove('dashboard-header');
+  $('dashboard-banner').hidden=true;
   $('portal-brand').hidden = true;
   $('gate-brand').hidden = false;
   $('worker-badge').hidden = true;
@@ -132,11 +135,11 @@ function setBanner(saved) {
   if (saved.bannerUrl) {
     image.src = saved.bannerUrl;
     image.hidden = false;
-    fallback.style.display = 'none';
+    fallback.hidden = true;
   } else {
     image.hidden = true;
     image.removeAttribute('src');
-    fallback.style.display = '';
+    fallback.hidden = false;
     $('banner-headline').textContent = saved.campaign_title || 'आपका मत, आपका अधिकार';
     $('banner-subline').textContent = saved.slogan || saved.adv_banner_caption || 'लोकतंत्र के महापर्व में अवश्य मतदान करें';
     const helpline = $('banner-helpline');
@@ -164,7 +167,9 @@ function fillAgeFilter() {
 }
 function showDirectory(saved) {
   pack = saved;
-  records = saved.records || [];
+  const nextRows = saved.records || [];
+  if (records !== nextRows || !searchWorker) startSearchWorker(nextRows);
+  records = nextRows;
   document.body.classList.add('portal-active');
   $('gate').hidden = true;
   $('app').hidden = false;
@@ -192,6 +197,11 @@ async function dataUrl(blob) {
     reader.readAsDataURL(blob);
   });
 }
+async function fetchBanner(meta) {
+  if (!meta.banner) return null;
+  const response = await fetch('/api/v1/client/media/banner', {credentials:'same-origin', cache:'no-store'});
+  return response.ok ? dataUrl(await response.blob()) : null;
+}
 async function syncDirectory() {
   const meta = await api('/directory/meta');
   const rows = [];
@@ -202,10 +212,7 @@ async function syncDirectory() {
     after = page.next;
     $('sync').textContent = 'Saving voter list on this device · ' + rows.length.toLocaleString('en-IN') + (meta.voters ? ' / ' + Number(meta.voters).toLocaleString('en-IN') : '');
   } while (after);
-  if (meta.banner) {
-    const image = await fetch('/api/v1/client/media/banner', {credentials: 'same-origin', cache: 'no-store'});
-    if (image.ok) meta.bannerUrl = await dataUrl(await image.blob());
-  }
+  meta.bannerUrl = await fetchBanner(meta);
   await savePack(meta, rows);
   $('sync').textContent = '';
   return readPack();
@@ -244,32 +251,79 @@ function activeFilters() {
     sort: $('filter-sort').value
   };
 }
-function runSearch() {
-  const matchesQuery = buildSearch($('query').value);
-  const filters = activeFilters();
-  const count = [filters.part, filters.section, filters.gender, filters.ageGroup, filters.sort !== 'sr'].filter(Boolean).length;
-  $('filter-count').textContent = count ? String(count) : '';
-  matches = records.filter(row => {
-    if (filters.part && String(row.part_no) !== filters.part) return false;
-    if (filters.section && row.section !== filters.section) return false;
-    if (filters.gender === 'male' && !isMale(row)) return false;
-    if (filters.gender === 'female' && !isFemale(row)) return false;
-    if (filters.ageGroup && row.age_group !== filters.ageGroup) return false;
-    if (!matchesQuery(row)) return false;
-    return true;
-  });
-  if (filters.sort === 'name') {
-    matches.sort((a, b) => (a.name_hi || a.name_en || '').localeCompare(b.name_hi || b.name_en || '', 'hi'));
-  } else matches.sort((a, b) => (a.sr_no ?? 0) - (b.sr_no ?? 0));
-  shown = 0;
+let searchWorker, searchTimer, searchRevision=0;
+function stopSearchWorker() {
+  clearTimeout(searchTimer);
+  searchRevision++;
+  searchWorker?.terminate();
+  searchWorker=null;
+  matches=[];
+}
+function startSearchWorker(directory) {
+  stopSearchWorker();
+  let offset=0;
+  try {
+    const worker=new Worker('/client/search-worker.js');
+    searchWorker=worker;
+    function nextBatch() {
+      if(worker!==searchWorker)return;
+      if(offset===directory.length){worker.postMessage({end:true});return;}
+      const batch=directory.slice(offset,offset+1000);
+      offset+=batch.length;
+      worker.postMessage({batch});
+    }
+    worker.onmessage=({data})=>{
+      if(worker!==searchWorker)return;
+      if(data.next)nextBatch();
+      else if(data.revision===searchRevision)displayMatches(data.matches);
+    };
+    worker.onerror=()=>{
+      if(worker===searchWorker){stopSearchWorker();runSearch();}
+    };
+    nextBatch();
+  } catch {stopSearchWorker();}
+}
+async function fallbackSearch(request) {
+  const predicate=buildSearch(request.query), f=request.filters, result=[];
+  for(let start=0;start<records.length;start+=1500){
+    await new Promise(resolve=>setTimeout(resolve,0));
+    if(request.revision!==searchRevision)return;
+    for(let i=start;i<Math.min(start+1500,records.length);i++){
+      const row=records[i];
+      if ((!f.part || String(row.part_no)===f.part) && (!f.section || row.section===f.section) &&
+          (!f.ageGroup || row.age_group===f.ageGroup) && (!f.gender || (f.gender==='male' ? isMale(row) : isFemale(row))) &&
+          predicate(row))result.push(i);
+    }
+  }
+  const collator=new Intl.Collator('hi');
+  result.sort(f.sort==='name' ? (a,b)=>collator.compare(records[a].name_hi||records[a].name_en,records[b].name_hi||records[b].name_en) :
+    (a,b)=>(records[a].sr_no??0)-(records[b].sr_no??0));
+  if(request.revision===searchRevision)displayMatches(result);
+}
+function runSearch(delay=0) {
+  clearTimeout(searchTimer);
+  const filters=activeFilters();
+  const request={revision:++searchRevision,query:$('query').value,filters};
+  $('filter-count').textContent=String([filters.part,filters.section,filters.gender,filters.ageGroup,filters.sort!=='sr'].filter(Boolean).length || '');
+  $('results').setAttribute('aria-busy','true');
+  searchTimer=setTimeout(()=>{
+    if(searchWorker)searchWorker.postMessage(request);
+    else fallbackSearch(request);
+  },delay===80 ? 80 : 0);
+}
+function displayMatches(indices) {
+  matches=indices;
+  shown=0;
   $('results').replaceChildren();
-  const total = records.length;
-  $('result-count').textContent = 'कुल परिणाम: ' + matches.length.toLocaleString('en-IN') + ' / ' + total.toLocaleString('en-IN') + ' मतदाता';
+  $('results').setAttribute('aria-busy','false');
+  $('result-count').textContent='कुल परिणाम: '+matches.length.toLocaleString('en-IN')+' / '+records.length.toLocaleString('en-IN')+' मतदाता';
   reveal();
 }
 function reveal() {
   const slice = matches.slice(shown, shown + pageSize);
-  for (const row of slice) $('results').append(voterCard(row));
+  const cards=document.createDocumentFragment();
+  for (const index of slice) cards.append(voterCard(records[index]));
+  $('results').append(cards);
   shown += slice.length;
   $('more').hidden = shown >= matches.length;
 }
@@ -387,6 +441,20 @@ function openDetail(row) {
     wrap.prepend(notice);
   }
   wrap.scrollTop = 0;
+  const survey=wrap.querySelector('.survey-panel');
+  const record=document.createElement('section');
+  record.append(table);
+  wrap.append(record);
+  function showSurvey(show){
+    survey.hidden=!show;
+    record.hidden=show;
+    $('show-survey').setAttribute('aria-pressed',String(show));
+    $('show-record').setAttribute('aria-pressed',String(!show));
+    wrap.scrollTop=0;
+  }
+  $('show-record').onclick=()=>showSurvey(false);
+  $('show-survey').onclick=()=>showSurvey(true);
+  showSurvey(false);
   const family = familyMembers(row);
   if (family.length) {
     const block = document.createElement('div');
@@ -414,7 +482,7 @@ function openDetail(row) {
       line.append(text, actions);
       block.append(line);
     }
-    wrap.append(block);
+    record.append(block);
   }
   $('detail-slip').onclick = () => { $('detail-dialog').close(); openSlip(row); };
   $('detail-dialog').showModal();
@@ -585,7 +653,8 @@ $('filter-toggle').onclick = () => {
   panel.hidden = !panel.hidden;
   $('filter-toggle').setAttribute('aria-expanded', String(!panel.hidden));
 };
-$('query').addEventListener('input', () => runSearch());
+$('query').addEventListener('input', event => {if(!event.isComposing)runSearch(80);});
+$('query').addEventListener('compositionend', () => runSearch(80));
 $('filter-part').onchange = runSearch;
 $('filter-section').onchange = runSearch;
 $('filter-age').onchange = runSearch;
@@ -707,13 +776,19 @@ readPack().then(async saved => {
     else {
       const meta = await api('/directory/meta');
       if (String(meta.client_id) !== String(saved.client_id) || meta.version !== saved.version || meta.expires_at !== saved.expires_at) showDirectory(await syncDirectory());
-      else if (meta.campaign_title !== saved.campaign_title || meta.helpline !== saved.helpline || meta.slogan !== saved.slogan || Boolean(meta.banner) !== Boolean(saved.bannerUrl)) showDirectory(await syncDirectory());
-      else if (meta.survey_enabled !== saved.survey_enabled || JSON.stringify(meta.survey_fields)!==JSON.stringify(saved.survey_fields)) {
-        const {records: cachedRows, ...updated} = saved;
-        updated.survey_enabled = meta.survey_enabled;
-        updated.survey_fields = meta.survey_fields;
-        await withStore('readwrite', store => store.put(updated, 'meta'));
-        showDirectory({...updated, records: cachedRows});
+      else {
+        const bannerChanged = Boolean(meta.banner) !== Boolean(saved.bannerUrl) ||
+          (meta.banner && meta.banner_version !== saved.banner_version);
+        const keys = ['client_name', 'campaign_title', 'helpline', 'slogan', 'adv_banner_caption', 'survey_enabled', 'survey_fields'];
+        if (bannerChanged || keys.some(key => JSON.stringify(meta[key]) !== JSON.stringify(saved[key]))) {
+          const {records: cachedRows, ...updated} = saved;
+          for (const key of keys) updated[key] = meta[key];
+          if (bannerChanged) updated.bannerUrl = await fetchBanner(meta);
+          updated.banner = meta.banner;
+          updated.banner_version = meta.banner_version;
+          await withStore('readwrite', store => store.put(updated, 'meta'));
+          showDirectory({...updated, records:cachedRows});
+        }
       }
     }
     watchSession();

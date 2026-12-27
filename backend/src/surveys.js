@@ -41,15 +41,16 @@ export function surveyRoutes() {
       Survey.findOne(scope).select('answers updated_at -_id').lean()
     ]);
     if(legacy)entries.push({answers:legacy.answers,created_at:legacy.updated_at});
-    const history=entries.map(entry=>({created_at:entry.created_at,
-      answers:Object.fromEntries(fields.filter(f=>entry.answers[f.name]!==undefined && entry.answers[f.name]!==false)
-        .map(f=>[f.name,entry.answers[f.name]]))})).filter(entry=>Object.keys(entry.answers).length);
+    const visible=entries.filter(entry=>!Object.keys(entry.answers??{}).length ||
+      fields.some(f=>entry.answers[f.name]!==undefined && entry.answers[f.name]!==false));
+    const history=visible.map(entry=>({created_at:entry.created_at,
+      answers:Object.fromEntries(fields.filter(f=>entry.answers?.[f.name]!==undefined && entry.answers[f.name]!==false)
+        .map(f=>[f.name,entry.answers[f.name]]))}));
     res.json({fields,history});
   });
   router.post('/voters/:id/survey', async (req, res) => {
     const fields=assignedFields(req.account);
-    const answers=z.strictObject(Object.fromEntries(fields.map(f=>[f.name,answerSchema(f).optional()])))
-      .refine(value=>Object.keys(value).length>0);
+    const answers=z.strictObject(Object.fromEntries(fields.map(f=>[f.name,answerSchema(f).optional()])));
     const input=z.strictObject({submission_id:z.uuid(),voluntary:z.literal(true),answers}).parse(req.body);
     const scope=res.locals.surveyScope;
     try {
@@ -58,7 +59,7 @@ export function surveyRoutes() {
     } catch(error) {
       if(error.code!==11000)throw error;
       const prior=await SurveyEntry.findOne({...scope,submission_id:input.submission_id}).select('answers').lean();
-      if(!prior || !isDeepStrictEqual(prior.answers,input.answers))return res.status(409).json({error:'different_submission'});
+      if(!prior || !isDeepStrictEqual(prior.answers??{},input.answers))return res.status(409).json({error:'different_submission'});
       res.json({saved:true});
     }
   });

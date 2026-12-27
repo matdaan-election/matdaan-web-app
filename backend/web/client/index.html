@@ -29,6 +29,14 @@
         <p id="portal-sub"></p>
       </div>
     </div>
+        <div id="dashboard-banner" class="banner-zone" hidden>
+          <div id="banner-fallback" class="workspace-hero">
+            <div><span class="workspace-label">Constituency / विधानसभा</span>
+            <h3 id="hero-name"></h3><p id="hero-area"></p>
+            <p><strong id="banner-headline"></strong> <span id="banner-subline"></span></p>
+            <p id="banner-helpline" hidden></p></div><span class="hero-mark" aria-hidden="true"><i class="fa-solid fa-sun" aria-hidden="true"></i></span>
+          </div><img id="banner" class="banner-image" alt="Client banner" hidden>
+        </div>
     <div class="header-actions">
       <span id="worker-badge" class="worker-badge" hidden></span>
       <span id="net" class="net-pill">Online</span>
@@ -49,14 +57,6 @@
       <nav id="workspace-nav" aria-label="Workspace navigation"></nav>
       <div id="workspace-toolbar"><div><small>MATDAAN / मतदाता</small><h2 id="page-title" tabindex="-1">Dashboard</h2></div><button id="quick-settings" type="button"><i class="fa-solid fa-gear" aria-hidden="true"></i> Settings / सेटिंग्स</button></div>
       <section id="view-home" data-view="home">
-        <div class="banner-zone">
-          <div id="banner-fallback" class="workspace-hero">
-            <div><span class="workspace-label">Constituency / विधानसभा</span>
-            <h3 id="hero-name"></h3><p id="hero-area"></p>
-            <p><strong id="banner-headline"></strong> <span id="banner-subline"></span></p>
-            <p id="banner-helpline" hidden></p></div><span class="hero-mark" aria-hidden="true"><i class="fa-solid fa-sun" aria-hidden="true"></i></span>
-          </div><img id="banner" class="banner-image" alt="Client banner" hidden>
-        </div>
         <div class="metric-grid"><article><span>Registered voters / मतदाता</span><strong id="dash-total">—</strong></article><article><span>Assigned parts / आवंटित भाग</span><strong id="dash-parts">—</strong></article></div>
         <div class="home-actions"><button type="button" data-go="search"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span>Search voters / मतदाता खोजें</span><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button><button type="button" data-go="lists"><i class="fa-solid fa-map-location-dot" aria-hidden="true"></i><span>Polling parts / मतदान भाग</span><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button><button type="button" data-go="report"><i class="fa-solid fa-chart-column" aria-hidden="true"></i><span>Report / रिपोर्ट</span><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>
       </section>
@@ -124,6 +124,10 @@
         <p id="detail-kicker"></p>
       </div>
       <button type="button" class="dialog-close" data-close aria-label="Close">×</button>
+    </div>
+    <div id="detail-view-switch" role="group" aria-label="Voter details sections">
+      <button type="button" id="show-record" aria-pressed="true"><i class="fa-solid fa-address-card"></i> Details / विवरण</button>
+      <button type="button" id="show-survey" aria-pressed="false"><i class="fa-solid fa-clipboard-list"></i> Survey / सर्वेक्षण</button>
     </div>
     <div id="detail-body" class="dialog-body"></div>
     <div class="dialog-foot">

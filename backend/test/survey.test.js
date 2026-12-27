@@ -55,6 +55,12 @@ test('survey routes scope records to the signed-in client and active roll, and a
   assert.equal((await (await call()).json()).history.length,2);
   account.survey_fields=['reported_shifted'];
   assert.equal((await (await call()).json()).history.length,1);
+  const empty={...first,submission_id:crypto.randomUUID(),answers:{}};
+  assert.equal((await call(empty)).status,201);
+  assert.equal((await call(empty)).status,200);
+  assert.deepEqual((await (await call()).json()).history[0].answers,{});
+  const doc=new SurveyEntry({...scope,...empty});
+  assert.deepEqual(doc.toBSON().answers,{});
   active=false;
   assert.equal((await call()).status,404);
   assert.equal((await call({voluntary:true, revision:2, answers})).status,404);
