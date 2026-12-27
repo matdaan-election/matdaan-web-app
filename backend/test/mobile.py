@@ -2,6 +2,7 @@ import base64
 import json
 import shutil
 import subprocess
+import time
 import re
 from playwright.sync_api import sync_playwright, expect
 
@@ -63,9 +64,16 @@ try:
                     pending_pages.append(route)
                     return
                 route.fulfill(status=200,content_type="application/json",body=json.dumps(data))
+            def take_page():
+                # Playwright can emit the request event just before its route callback runs.
+                deadline = time.monotonic() + 5
+                while not pending_pages and time.monotonic() < deadline:
+                    page.wait_for_timeout(10)
+                assert pending_pages, "Directory request did not reach the controlled route"
+                return pending_pages.pop()
             def release_page():
                 data = {"items":[{"id":"0123456789abcdef01234567","part_no":2,"sr_no":12,"name_en":"Fixture","relation_name_en":"Relative fixture"}],"next":None}
-                pending_pages.pop().fulfill(status=200,content_type="application/json",body=json.dumps(data))
+                take_page().fulfill(status=200,content_type="application/json",body=json.dumps(data))
             page.route("**/api/v1/client/**",directory)
             page.goto(f"http://127.0.0.1:{port}/#access={fixture_link}")
             page.locator("#key").fill("0042")
@@ -75,7 +83,7 @@ try:
             expect(page.locator("#sync-progress")).to_be_visible()
             expect(page.locator("#dash-total")).to_have_text("1")
             if width==375:
-                pending_pages.pop().fulfill(status=503,body="{}")
+                take_page().fulfill(status=503,body="{}")
                 expect(page.locator("#sync-retry")).to_be_visible()
                 with page.expect_request(lambda r:"/directory?limit=2000" in r.url):
                     page.locator("#sync-retry").click()
