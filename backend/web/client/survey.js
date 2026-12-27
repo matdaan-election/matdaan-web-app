@@ -15,7 +15,7 @@ async function surveyDraft(key, operation, value) {
 function voterSurvey(id, clientId, cachedFields) {
   const panel = document.createElement('form');
   panel.className = 'survey-panel';
-  panel.innerHTML = '<h3><i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Survey / सर्वेक्षण</h3>' +
+  panel.innerHTML = '<h3><i class="fa-regular fa-clipboard" aria-hidden="true"></i> Survey / सर्वेक्षण</h3>' +
     '<fieldset disabled><legend>Add a response / नया उत्तर</legend><div class="survey-options"></div>' +
     '<label class="survey-consent"><input type="checkbox" required> The voter voluntarily agreed to save this response.</label></fieldset>' +
     '<p role="status" aria-live="polite"></p><div class="survey-actions"><button type="submit" disabled>Save survey / सहेजें</button>' +
@@ -56,7 +56,7 @@ function voterSurvey(id, clientId, cachedFields) {
         const radio=document.createElement('input');
         radio.name=support.name;radio.type='radio';radio.value=value;
         radio.checked=draft?.answers[support.name]===value;
-        label.append(radio,actionIcon({Supporter:'thumbs-up',Neutral:'minus',Opposed:'thumbs-down'}[value]),document.createTextNode(value));
+        label.append(radio,actionIcon({Supporter:'thumbs-up',Neutral:'square-minus',Opposed:'thumbs-down'}[value]),document.createTextNode(value));
         tiles.append(label);
       }
       const clear=document.createElement('button');
@@ -64,7 +64,7 @@ function voterSurvey(id, clientId, cachedFields) {
       clear.onclick=()=>{for(const input of tiles.querySelectorAll('input'))input.checked=false;fields.dispatchEvent(new Event('input'));};
       group.append(tiles,clear);
     }
-    const icons={reported_shifted:'location-dot',reported_deceased:'xmark',slip_printed:'print',vip:'star',voted:'check'};
+    const icons={reported_shifted:'map',reported_deceased:'circle-xmark',slip_printed:'file-lines',vip:'star',voted:'circle-check'};
     if(permitted.some(f=>f.type==='checkbox'))section(options,'Flags / स्थिति').append(flags);
     for (const field of permitted.filter(f=>f!==support)) {
       const item = document.createElement('label');
@@ -76,7 +76,7 @@ function voterSurvey(id, clientId, cachedFields) {
       const previous = draft?.answers[field.name];
       if (field.type === 'checkbox') {
         input.checked = previous === true;
-        item.append(input,actionIcon(icons[field.name] || 'check'),document.createTextNode(field.label));
+        item.append(input,actionIcon(icons[field.name] || 'circle-check'),document.createTextNode(field.label));
         flags.append(item);
       } else {
         const title=field.type==='tel'?'Contact / संपर्क':'Personal information / व्यक्तिगत जानकारी';
@@ -103,6 +103,7 @@ function voterSurvey(id, clientId, cachedFields) {
   }
   async function load() {
     busy(true);
+    status.classList.add("loading-line");
     reload.hidden = true;
     status.textContent = 'Loading survey…';
     try {
@@ -119,7 +120,7 @@ function voterSurvey(id, clientId, cachedFields) {
     } catch {
       status.textContent = 'Survey unavailable. Check your connection and refresh.';
       reload.hidden = false;
-    }
+    } finally { status.classList.remove("loading-line"); }
   }
   reload.onclick = load;
   fields.oninput = () => { status.textContent = 'Unsaved response / उत्तर सहेजें'; };
@@ -134,6 +135,7 @@ function voterSurvey(id, clientId, cachedFields) {
     const same = draft?.submission_id && JSON.stringify(draft.answers) === JSON.stringify(answers);
     draft = {submission_id:same ? draft.submission_id : crypto.randomUUID(), voluntary:true, answers};
     busy(true);
+    status.classList.add("loading-line");
     let stored = false;
     try {
       await surveyDraft(key, 'put', draft);
@@ -156,7 +158,7 @@ function voterSurvey(id, clientId, cachedFields) {
       } else {
         status.textContent = stored ? 'Draft saved on this device. Save again when connected.' : 'Could not save the draft. Keep this page open and retry.';
       }
-    } finally {busy(!reload.hidden);}
+    } finally {status.classList.remove("loading-line");busy(!reload.hidden);}
   };
   load();
   return panel;

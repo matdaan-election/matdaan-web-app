@@ -1,9 +1,9 @@
 (() => {
   const screens = {
-    home: ['Dashboard', 'डैशबोर्ड', 'table-columns'],
-    search: ['Search', 'खोज', 'magnifying-glass'],
-    lists: ['Lists', 'सूचियाँ', 'list'],
-    report: ['Report', 'रिपोर्ट', 'chart-column']
+    home: ['Dashboard', 'डैशबोर्ड', 'house'],
+    search: ['Search', 'खोज', 'address-book'],
+    lists: ['Polling parts', 'मतदान भाग', 'map'],
+    report: ['Reports', 'रिपोर्ट', 'chart-bar']
   };
   let screen = 'home';
   const format = new Intl.NumberFormat('en-IN');
@@ -18,7 +18,8 @@
       if (button.dataset.go === next) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     }
-    $('page-title').textContent = screens[next].slice(0, 2).join(' / ');
+    $('page-title').textContent = screens[next][$('nav-language').value === 'hi' ? 1 : 0];
+    $('page-context').textContent = constituencyLine(pack || {}) || 'Matdaan';
     if (focus) {
       window.scrollTo(0, 0);
       $('page-title').focus({preventScroll: true});
@@ -30,7 +31,7 @@
     button.dataset.go = key;
     button.setAttribute('aria-label', name + ' / ' + hindi);
     const icon = tag('i', '');
-    icon.className = 'fa-solid fa-' + symbol;
+    icon.className = 'fa-regular fa-' + symbol;
     icon.setAttribute('aria-hidden', 'true');
     button.append(icon, tag('strong', name));
     $('workspace-nav').append(button);
@@ -50,7 +51,7 @@
       button.className = 'station-row';
       const label = tag('span', '');
       label.append(tag('b', 'Part / भाग ' + part.part_no), tag('small', part.polling_station_name || ''));
-      button.append(label, tag('strong', '→'));
+      button.append(actionIcon('map'), label, actionIcon('circle-right'));
       button.onclick = () => {
         $('reset-filters').click();
         $('filter-part').value = String(part.part_no);
@@ -134,6 +135,7 @@
   $('nav-language').onchange = () => {
     try { localStorage.setItem('matdaan-nav-language', $('nav-language').value); } catch {}
     updateLabels();
+    navigate(screen, false);
   };
   updateLabels();
   const scheme = matchMedia('(prefers-color-scheme: dark)');

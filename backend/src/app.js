@@ -44,7 +44,7 @@ export function buildApp({adminOrigin,clientOrigin}){
   for(const [route,file] of [['/','client/index.html'],['/admin','admin/index.html'],['/admin/manage.js','admin/manage.js'],['/admin/clients.js','admin/clients.js'],['/admin/constituency.js','admin/data.js'],['/assets/access.js','access.js'],['/assets/matdaan.css','matdaan.css'],['/client/app.js','client/app.js'],['/client/workspace.js','client/workspace.js'],['/client/survey.js','client/survey.js'],['/client/search-worker.js','client/search-worker.js'],['/client/workspace.css','client/workspace.css'],['/sw.js','sw.js'],['/manifest.webmanifest','manifest.webmanifest']]){
     app.get(route,(_req,res)=>res.sendFile(fileURLToPath(new URL('../web/'+file,import.meta.url))));
   }
-  for (const asset of ['css/fontawesome.min.css','css/solid.min.css','webfonts/fa-solid-900.woff2']) {
+  for (const asset of ['css/fontawesome.min.css','css/solid.min.css','webfonts/fa-solid-900.woff2','css/regular.min.css','webfonts/fa-regular-400.woff2']) {
     const file = fileURLToPath(new URL('../node_modules/@fortawesome/fontawesome-free/'+asset,import.meta.url));
     app.get('/assets/fa/'+asset, (_req,res)=>res.sendFile(file));
   }
@@ -138,19 +138,19 @@ export function buildApp({adminOrigin,clientOrigin}){
         });
       });
       router.get('/directory',async(req,res)=>{
-        const {after}=z.strictObject({after:z.string().regex(/^[a-f0-9]{24}$/).optional()}).parse(req.query);
+        const {after,limit}=z.strictObject({limit:z.coerce.number().int().min(1).max(2000).default(500),after:z.string().regex(/^[a-f0-9]{24}$/).optional()}).parse(req.query);
         const parts=await Part.find(partFilter(req.account)).select('part_no polling_station_name polling_station_address active_import_id').lean();
         const partById=new Map(parts.map(part=>[String(part._id),part]));
         const clauses=parts.filter(part=>part.active_import_id).map(part=>({part_id:part._id,import_id:part.active_import_id}));
         if(!clauses.length)return res.json({items:[],next:null});
         const filter={$or:clauses};
         if(after)filter._id={$gt:new mongoose.Types.ObjectId(after)};
-        const rows=await Voter.find(filter).sort({_id:1}).limit(501).maxTimeMS(8000).select('sr_no epic_no name_hi name_en relation_type relation_name_hi relation_name_en house_no age age_group gender section ward prabhag gat village colony page_no part_id').lean();
-        const items=rows.slice(0,500).map(row=>{
+        const rows=await Voter.find(filter).sort({_id:1}).limit(limit+1).maxTimeMS(8000).select('sr_no epic_no name_hi name_en relation_type relation_name_hi relation_name_en house_no age age_group gender section ward prabhag gat village colony page_no part_id').lean();
+        const items=rows.slice(0,limit).map(row=>{
           const part=partById.get(String(row.part_id));
           return {id:row._id,sr_no:row.sr_no,epic_no:row.epic_no||'',name_hi:row.name_hi||'',name_en:row.name_en||'',relation_type:row.relation_type||'',relation_name_hi:row.relation_name_hi||'',relation_name_en:row.relation_name_en||'',house_no:row.house_no||'',age:row.age??null,age_group:row.age_group||'',gender:row.gender||'',section:row.section||'',ward:row.ward||'',prabhag:row.prabhag||'',gat:row.gat||'',village:row.village||'',colony:row.colony||'',page_no:row.page_no??null,part_no:part?.part_no??null,polling_station_name:part?.polling_station_name||'',polling_station_address:part?.polling_station_address||''};
         });
-        res.json({items,next:rows.length>500?rows[499]._id:null});
+        res.json({items,next:rows.length>limit?rows[limit-1]._id:null});
       });
       router.get('/parts',async(req,res)=>{
         const {after}=z.strictObject({after:z.string().regex(/^[a-f0-9]{24}$/).optional()}).parse(req.query);

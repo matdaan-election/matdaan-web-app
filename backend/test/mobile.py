@@ -9,7 +9,7 @@ server = subprocess.Popen(["node", "--input-type=module", "-e", "import {buildAp
 try:
     port = int(server.stdout.readline())
     with sync_playwright() as api:
-        browser = api.chromium.launch(executable_path=shutil.which("google-chrome"),args=["--no-sandbox"])
+        browser = api.chromium.launch(executable_path=shutil.which("google-chrome") or shutil.which("chromium"),args=["--no-sandbox"])
         for width in (375,768,1440):
             page=browser.new_page(service_workers="block", viewport={"width":width,"height":800})
             errors=[]
@@ -35,13 +35,14 @@ try:
                 expect(page).to_have_url(re.compile(r"/$"))
                 page.locator("#key").fill("0042")
                 with page.expect_response(lambda r: r.url.endswith("/auth/login")):
-                    page.get_by_role("button", name="Activate & enter").click()
+                    page.get_by_role("button", name="Sign in /").click()
                 assert received[-1] == {"key":"0042","access":fixture_link}
                 assert "#" not in page.url
             page.goto(f"http://127.0.0.1:{port}/#access=truncated")
             expect(page.locator("#status")).to_contain_text("incomplete")
             page.unroute("**/api/v1/client/auth/login")
             survey = {"fields":[{"name":"reported_shifted","type":"checkbox","label":"Reported shifted"},{"name":"support_status","type":"select","label":"Support status","options":["Supporter","Neutral","Opposed"]},{"name":"notes","type":"textarea","label":"Notes"}],"history":[]}
+            pending_pages = []
             def directory(route):
                 endpoint = route.request.url.split("/api/v1/client/")[-1]
                 part = {"part_no": 2, "polling_station_name": "Fixture", "total_voters": 1}
@@ -58,11 +59,29 @@ try:
                         assert body["submission_id"] and body["voluntary"]
                         survey["history"].append({"answers":body["answers"],"created_at":"2026-12-26T00:00:00Z"})
                     data = survey
-                elif endpoint == "directory":
-                    data = {"items":[{"id":"0123456789abcdef01234567","part_no":2,"sr_no":12,"name_en":"Fixture","relation_name_en":"Relative fixture"}],"next":None}
+                elif endpoint.startswith("directory?limit=2000"):
+                    pending_pages.append(route)
+                    return
                 route.fulfill(status=200,content_type="application/json",body=json.dumps(data))
+            def release_page():
+                data = {"items":[{"id":"0123456789abcdef01234567","part_no":2,"sr_no":12,"name_en":"Fixture","relation_name_en":"Relative fixture"}],"next":None}
+                pending_pages.pop().fulfill(status=200,content_type="application/json",body=json.dumps(data))
             page.route("**/api/v1/client/**",directory)
-            page.goto(f"http://127.0.0.1:{port}/")
+            page.goto(f"http://127.0.0.1:{port}/#access={fixture_link}")
+            page.locator("#key").fill("0042")
+            with page.expect_request(lambda r:"/directory?limit=2000" in r.url):
+                page.get_by_role("button",name="Sign in /").click()
+            expect(page.locator("#gate")).to_be_hidden()
+            expect(page.locator("#sync-progress")).to_be_visible()
+            expect(page.locator("#dash-total")).to_have_text("1")
+            if width==375:
+                pending_pages.pop().fulfill(status=503,body="{}")
+                expect(page.locator("#sync-retry")).to_be_visible()
+                with page.expect_request(lambda r:"/directory?limit=2000" in r.url):
+                    page.locator("#sync-retry").click()
+            release_page()
+            expect(page.locator("#directory-activity")).to_be_hidden()
+            assert page.evaluate("document.fonts.check('400 16px \"Font Awesome 7 Free\"')")
             page.locator("#dash-total").wait_for(state="visible")
             assert page.locator("#dash-total").inner_text()=="1"
             expect(page.locator("#site-header #dashboard-banner")).to_be_visible()
