@@ -108,7 +108,7 @@ function relationLine(row) {
 function constituencyLine(saved) {
   const ac = saved.ac_number ? String(saved.ac_number) : '';
   const name = saved.constituency || saved.constituency_en || '';
-  return [ac && name ? ac + ' - ' + name : name || ac, saved.constituency_en && saved.constituency !== saved.constituency_en ? '(' + saved.constituency_en + ')' : ''].filter(Boolean).join(' ');
+  return [ac && name ? ac + ' - ' + name : name || ac, saved.constituency_en && name !== saved.constituency_en ? '(' + saved.constituency_en + ')' : ''].filter(Boolean).join(' ');
 }
 function partLine(saved) {
   const parts = saved.parts || [];
@@ -182,7 +182,8 @@ function showDirectory(saved) {
   $('worker-badge').hidden = false;
   $('worker-badge').textContent = saved.client_name || 'Booth Worker';
   const ac = saved.ac_number ? String(saved.ac_number) : '';
-  $('portal-title').textContent = 'मतदाता खोज पोर्टल' + (ac || saved.constituency ? ' - ' + [ac, saved.constituency].filter(Boolean).join(' ') : '');
+  const place = saved.constituency || saved.constituency_en;
+  $('portal-title').textContent = 'मतदाता खोज पोर्टल' + (ac || place ? ' - ' + [ac, place].filter(Boolean).join(' ') : '');
   $('portal-sub').textContent = [constituencyLine(saved), partLine(saved)].filter(Boolean).join(' · ');
   setBanner(saved);
   fillSectionFilter();

@@ -19,7 +19,7 @@
       else button.removeAttribute('aria-current');
     }
     $('page-title').textContent = screens[next][$('nav-language').value === 'hi' ? 1 : 0];
-    $('page-context').textContent = constituencyLine(pack || {}) || 'Matdaan';
+    $('page-context').textContent = next === 'home' && pack?.banner ? constituencyLine(pack) : '';
     if (focus) {
       window.scrollTo(0, 0);
       $('page-title').focus({preventScroll: true});

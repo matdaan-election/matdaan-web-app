@@ -43,6 +43,9 @@ body.client-page:not(.portal-active) {background:radial-gradient(ellipse at 15% 
 #app {min-width:0}
 #workspace-toolbar {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0 20px}
 #page-context {margin:0 0 3px;color:var(--muted);font-size:.83rem}
+#page-context:empty {display:none}
+.client-page #result-count {color:var(--ink)}
+.client-page :is(input,textarea)::placeholder {color:var(--muted);opacity:1}
 #page-title {font:500 clamp(1.85rem,4vw,2.65rem)/1.15 Georgia,serif;letter-spacing:-.04em;color:var(--ink);margin:0}
 #quick-settings,#export-summary,#filter-toggle,#sync-retry {background:var(--paper);color:var(--ink);border:1px solid var(--line);padding:9px 14px;margin:0}
 #workspace-nav {display:flex;gap:6px;padding:8px;background:var(--paper);border:1px solid var(--line);border-radius:18px}
