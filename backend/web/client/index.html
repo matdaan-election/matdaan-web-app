@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#faf4e9">
+  <meta name="theme-color" content="#f7f6ef">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Matdaan">
   <title>मतदाता खोज पोर्टल · Matdaan</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/assets/matdaan.css">
   <link rel="stylesheet" href="/assets/fa/css/fontawesome.min.css">
-  <link rel="stylesheet" href="/assets/fa/css/solid.min.css">
+  <link rel="stylesheet" href="/assets/fa/css/regular.min.css">
   <link rel="stylesheet" href="/client/workspace.css">
   <script defer src="/client/survey.js"></script>
   <script defer src="/client/app.js"></script>
@@ -21,7 +21,7 @@
   <header id="site-header">
     <div class="portal-brand">
       <div id="gate-brand" class="gate-brand">
-        <span class="mark" aria-hidden="true">✓</span>
+        <span class="mark"><i class="fa-regular fa-square-check" aria-hidden="true"></i></span>
         <div><small>MATDAAN</small><h1>मतदाता पोर्टल</h1></div>
       </div>
       <div id="portal-brand" class="portal-brand" hidden>
@@ -34,7 +34,7 @@
             <div><span class="workspace-label">Constituency / विधानसभा</span>
             <h3 id="hero-name"></h3><p id="hero-area"></p>
             <p><strong id="banner-headline"></strong> <span id="banner-subline"></span></p>
-            <p id="banner-helpline" hidden></p></div><span class="hero-mark" aria-hidden="true"><i class="fa-solid fa-sun" aria-hidden="true"></i></span>
+            <p id="banner-helpline" hidden></p></div><span class="hero-mark" aria-hidden="true"><i class="fa-regular fa-sun" aria-hidden="true"></i></span>
           </div><img id="banner" class="banner-image" alt="Client banner" hidden>
         </div>
     <div class="header-actions">
@@ -45,33 +45,34 @@
   </header>
   <main>
     <form id="gate" class="gate-card card">
-      <div class="gate-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 7a2 2 0 0 1 2 2m4 0a6 6 0 0 1-7.7 5.7L11 17H9v2H7v2H4a1 1 0 0 1-1-1v-2.6l6.3-6.4A6 6 0 1 1 21 9Z"/></svg></div>
-      <h2>Activate your subscription</h2>
-      <p class="subtitle">Open the private link from your administrator and enter your four-digit key.</p>
+      <div class="gate-icon"><i class="fa-regular fa-id-badge" aria-hidden="true"></i></div>
+      <h2>Welcome to Matdaan</h2>
+      <p class="subtitle">Open your private link and enter your four-digit key.</p>
       <label>Subscription key<input id="key" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required name="key" autocomplete="off" spellcheck="false"></label>
-      <button>Activate &amp; enter →</button>
+      <button id="enter" type="submit">Sign in / प्रवेश करें <i class="fa-regular fa-circle-right" aria-hidden="true"></i></button><p id="gate-progress" class="loading-line" role="status" hidden></p>
       <button id="offline-entry" class="secondary" type="button" hidden>Open saved directory</button>
     </form>
 
     <div id="app" hidden>
       <nav id="workspace-nav" aria-label="Workspace navigation"></nav>
-      <div id="workspace-toolbar"><div><small>MATDAAN / मतदाता</small><h2 id="page-title" tabindex="-1">Dashboard</h2></div><button id="quick-settings" type="button"><i class="fa-solid fa-gear" aria-hidden="true"></i> Settings / सेटिंग्स</button></div>
+      <div id="workspace-toolbar"><div><p id="page-context"></p><h2 id="page-title" tabindex="-1">Dashboard</h2></div><button id="quick-settings" type="button"><i class="fa-regular fa-sun" aria-hidden="true"></i> <span>Settings</span></button></div>
+      <div id="directory-activity" class="directory-activity" hidden><div><p id="sync" role="status" class="sync-status"></p><progress id="sync-progress" aria-label="Directory download" hidden></progress></div><button type="button" id="sync-retry" hidden>Try again / पुनः प्रयास</button></div>
       <section id="view-home" data-view="home">
-        <div class="metric-grid"><article><span>Registered voters / मतदाता</span><strong id="dash-total">—</strong></article><article><span>Assigned parts / आवंटित भाग</span><strong id="dash-parts">—</strong></article></div>
-        <div class="home-actions"><button type="button" data-go="search"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span>Search voters / मतदाता खोजें</span><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button><button type="button" data-go="lists"><i class="fa-solid fa-map-location-dot" aria-hidden="true"></i><span>Polling parts / मतदान भाग</span><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button><button type="button" data-go="report"><i class="fa-solid fa-chart-column" aria-hidden="true"></i><span>Report / रिपोर्ट</span><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>
+        <div class="metric-grid"><article><i class="fa-regular fa-address-book" aria-hidden="true"></i><span>Registered voters <small>मतदाता</small></span><strong id="dash-total">—</strong></article><article><i class="fa-regular fa-map" aria-hidden="true"></i><span>Polling parts <small>मतदान भाग</small></span><strong id="dash-parts">—</strong></article></div>
+        <div class="home-actions"><button type="button" data-go="search"><i class="fa-regular fa-address-book" aria-hidden="true"></i><span>Find a voter <small>मतदाता खोजें</small></span><i class="fa-regular fa-circle-right" aria-hidden="true"></i></button><button type="button" data-go="lists"><i class="fa-regular fa-map" aria-hidden="true"></i><span>Browse polling parts <small>मतदान भाग देखें</small></span><i class="fa-regular fa-circle-right" aria-hidden="true"></i></button><button type="button" data-go="report"><i class="fa-regular fa-chart-bar" aria-hidden="true"></i><span>View reports <small>रिपोर्ट देखें</small></span><i class="fa-regular fa-circle-right" aria-hidden="true"></i></button></div>
       </section>
       <section id="view-lists" data-view="lists" hidden><label class="station-search">Find a polling part / भाग खोजें<input id="station-query" type="search" placeholder="Part number or station name"></label><div id="station-list"></div></section>
       <section id="view-report" data-view="report" hidden><div class="report-switch" aria-label="Report sections"><button data-report="overview" aria-pressed="true">Overview / सारांश</button><button data-report="insights" aria-pressed="false">Insights / विवरण</button><button data-report="exports" aria-pressed="false">Exports / निर्यात</button></div>
       <div id="report-overview"><div class="report-head"><h3>Part-wise summary / भागवार सारांश</h3></div><div id="report-list"></div></div>
       <div id="report-insights" class="report-box" hidden><h3>Polling station details / केंद्र विवरण</h3><div id="address-coverage"></div></div>
-      <div id="report-exports" class="report-box" hidden><h3>Part-wise voter counts / भागवार मतदाता संख्या</h3><p>One row per polling part / प्रत्येक भाग की एक पंक्ति</p><button id="export-summary" type="button">Download CSV ↓</button></div></section>
+      <div id="report-exports" class="report-box" hidden><h3>Part-wise voter counts / भागवार मतदाता संख्या</h3><p>One row per polling part / प्रत्येक भाग की एक पंक्ति</p><button id="export-summary" type="button"><i class="fa-regular fa-file-excel" aria-hidden="true"></i> Download CSV</button></div></section>
       <section id="view-search" data-view="search" hidden>
       <section class="search-panel card">
         <div class="search-tools"><div class="search-bar">
-          <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-          <input id="query" type="search" autocomplete="off" aria-label="Search voters / मतदाता खोजें" placeholder="Voter, relative or EPIC / नाम, संबंधी" aria-describedby="search-tip">
+          <i class="fa-regular fa-address-book" aria-hidden="true"></i>
+          <input id="query" type="search" autocomplete="off" aria-label="Search voters / मतदाता खोजें" placeholder="Name, relative or EPIC / नाम, संबंधी" aria-describedby="search-tip">
         </div>
-        <button id="filter-toggle" type="button" aria-expanded="false" aria-controls="filter-panel"><i class="fa-solid fa-sliders" aria-hidden="true"></i> Filters / फ़िल्टर <span id="filter-count"></span></button></div>
+        <button id="filter-toggle" type="button" aria-expanded="false" aria-controls="filter-panel"><i class="fa-regular fa-rectangle-list" aria-hidden="true"></i> Filters / फ़िल्टर <span id="filter-count"></span></button></div>
         <div id="filter-panel" hidden><div class="filter-grid">
           <label class="filter-field">भाग / Part<select id="filter-part"><option value="">All parts / सभी भाग</option></select></label>
           <label class="filter-field">अनुभाग / Section
@@ -107,15 +108,15 @@
         <p id="offline-note" class="offline-note"></p>
       </section>
 
-      <div id="results" class="voter-grid"></div>
+      <p id="search-feedback" class="list-feedback" role="status" hidden></p><div id="results" class="voter-grid"></div>
       <button id="more" class="load-more secondary" type="button" hidden>और देखें / Load more</button>
       </section>
-      <p id="sync" role="status" class="sync-status"></p>
+
     </div>
     <p id="status" role="status"></p>
   </main>
 
-  <dialog id="settings-dialog" class="portal-dialog"><div class="dialog-head"><h2>Quick settings / सेटिंग्स</h2><button type="button" data-close aria-label="Close">×</button></div><div class="dialog-body settings-body"><label>Navigation language / नेविगेशन भाषा<select id="nav-language"><option value="en">English</option><option value="hi">हिन्दी</option></select></label><label>Appearance / थीम<select id="appearance"><option value="system">System / सिस्टम</option><option value="light">Light / हल्का</option><option value="dark">Dark / गहरा</option></select></label><button type="button" id="settings-sync">Refresh directory / सूची अपडेट करें</button></div></dialog>
+  <dialog id="settings-dialog" class="portal-dialog"><div class="dialog-head"><h2>Quick settings / सेटिंग्स</h2><button type="button" data-close aria-label="Close"><i class="fa-regular fa-circle-xmark" aria-hidden="true"></i></button></div><div class="dialog-body settings-body"><label>Navigation language / नेविगेशन भाषा<select id="nav-language"><option value="en">English</option><option value="hi">हिन्दी</option></select></label><label>Appearance / थीम<select id="appearance"><option value="system">System / सिस्टम</option><option value="light">Light / हल्का</option><option value="dark">Dark / गहरा</option></select></label><button type="button" id="settings-sync">Refresh directory / सूची अपडेट करें</button></div></dialog>
   <dialog id="detail-dialog" class="portal-dialog detail-dialog">
     <div class="dialog-head">
       <div>
@@ -123,11 +124,11 @@
         <h2 id="detail-name">Voter Details</h2>
         <p id="detail-kicker"></p>
       </div>
-      <button type="button" class="dialog-close" data-close aria-label="Close">×</button>
+      <button type="button" class="dialog-close" data-close aria-label="Close"><i class="fa-regular fa-circle-xmark" aria-hidden="true"></i></button>
     </div>
     <div id="detail-view-switch" role="group" aria-label="Voter details sections">
-      <button type="button" id="show-record" aria-pressed="true"><i class="fa-solid fa-address-card"></i> Details / विवरण</button>
-      <button type="button" id="show-survey" aria-pressed="false"><i class="fa-solid fa-clipboard-list"></i> Survey / सर्वेक्षण</button>
+      <button type="button" id="show-record" aria-pressed="true"><i class="fa-regular fa-address-card" aria-hidden="true"></i> Details / विवरण</button>
+      <button type="button" id="show-survey" aria-pressed="false"><i class="fa-regular fa-clipboard" aria-hidden="true"></i> Survey / सर्वेक्षण</button>
     </div>
     <div id="detail-body" class="dialog-body"></div>
     <div class="dialog-foot">
@@ -139,21 +140,21 @@
   <dialog id="slip-dialog" class="portal-dialog slip-dialog">
     <div class="dialog-head slip-head">
       <div>
-        <h2>मतदाता पर्ची / Voter Slip Designer</h2>
+        <h2>Voter slip / मतदाता पर्ची</h2>
         <p>Print or share / प्रिंट या साझा करें</p>
       </div>
-      <button type="button" class="dialog-close" data-close aria-label="Close">×</button>
+      <button type="button" class="dialog-close" data-close aria-label="Close"><i class="fa-regular fa-circle-xmark" aria-hidden="true"></i></button>
     </div>
     <div class="dialog-body slip-body">
       <div id="slip-preview" class="slip-preview"></div>
       <label class="slip-phone">WhatsApp मोबाइल नंबर (वैकल्पिक / Optional +91)
         <input id="slip-phone" inputmode="numeric" maxlength="10" placeholder="10-digit mobile">
       </label>
-      <div class="slip-actions">
-        <button type="button" id="slip-whatsapp" class="green"><i class="fa-solid fa-share-nodes" aria-hidden="true"></i> WhatsApp पर इमेज भेजें</button>
-        <button type="button" id="slip-download" class="primary"><i class="fa-solid fa-download" aria-hidden="true"></i> पर्ची डाउनलोड (PNG)</button>
-        <button type="button" id="slip-text" class="secondary green-outline"><i class="fa-solid fa-message" aria-hidden="true"></i> WhatsApp टेक्स्ट शेयर</button>
-        <button type="button" id="slip-print" class="secondary"><i class="fa-solid fa-print" aria-hidden="true"></i> प्रिंट करें / Print</button>
+      <div class="slip-actions"><p id="slip-status" role="status"></p>
+        <button type="button" id="slip-whatsapp" class="green"><i class="fa-regular fa-share-from-square" aria-hidden="true"></i> WhatsApp पर इमेज भेजें</button>
+        <button type="button" id="slip-download" class="primary"><i class="fa-regular fa-circle-down" aria-hidden="true"></i> पर्ची डाउनलोड (PNG)</button>
+        <button type="button" id="slip-text" class="secondary green-outline"><i class="fa-regular fa-message" aria-hidden="true"></i> WhatsApp टेक्स्ट शेयर</button>
+        <button type="button" id="slip-print" class="secondary"><i class="fa-regular fa-file-lines" aria-hidden="true"></i> प्रिंट करें / Print</button>
       </div>
     </div>
   </dialog>

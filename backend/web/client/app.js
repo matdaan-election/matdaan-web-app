@@ -27,7 +27,7 @@ async function withStore(mode, work) {
     return await new Promise((resolve, reject) => {
       const tx = database.transaction('pack', mode);
       const result = work(tx.objectStore('pack'));
-      tx.oncomplete = () => resolve(result);
+      tx.oncomplete = () => resolve(result?.result);
       tx.onerror = () => reject(tx.error);
     });
   } finally { database.close(); }
@@ -79,9 +79,11 @@ async function clearPack() {
   pack = null;
   records = [];
 }
-async function api(path, body) {
+async function api(path, body, signal) {
+  const timeout = AbortSignal.timeout?.(90000);
+  if (timeout) signal = signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : signal || timeout;
   const response = await fetch('/api/v1/client' + path, {
-    credentials: 'same-origin', cache: 'no-store',
+    credentials: 'same-origin', cache: 'no-store', signal,
     ...(body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
   });
   if (!response.ok) throw Object.assign(new Error(String(response.status)), {status: response.status});
@@ -106,7 +108,7 @@ function relationLine(row) {
 function constituencyLine(saved) {
   const ac = saved.ac_number ? String(saved.ac_number) : '';
   const name = saved.constituency || saved.constituency_en || '';
-  return [ac && name ? ac + ' - ' + name : name || ac, saved.constituency_en && saved.constituency !== saved.constituency_en ? '(' + saved.constituency_en + ')' : ''].filter(Boolean).join(' ');
+  return [ac && name ? ac + ' - ' + name : name || ac, saved.constituency_en && name !== saved.constituency_en ? '(' + saved.constituency_en + ')' : ''].filter(Boolean).join(' ');
 }
 function partLine(saved) {
   const parts = saved.parts || [];
@@ -168,7 +170,8 @@ function fillAgeFilter() {
 function showDirectory(saved) {
   pack = saved;
   const nextRows = saved.records || [];
-  if (records !== nextRows || !searchWorker) startSearchWorker(nextRows);
+  if (directoryPending) stopSearchWorker();
+  else if (records !== nextRows || !searchWorker) startSearchWorker(nextRows);
   records = nextRows;
   document.body.classList.add('portal-active');
   $('gate').hidden = true;
@@ -179,12 +182,13 @@ function showDirectory(saved) {
   $('worker-badge').hidden = false;
   $('worker-badge').textContent = saved.client_name || 'Booth Worker';
   const ac = saved.ac_number ? String(saved.ac_number) : '';
-  $('portal-title').textContent = 'मतदाता खोज पोर्टल' + (ac || saved.constituency ? ' - ' + [ac, saved.constituency].filter(Boolean).join(' ') : '');
+  const place = saved.constituency || saved.constituency_en;
+  $('portal-title').textContent = 'मतदाता खोज पोर्टल' + (ac || place ? ' - ' + [ac, place].filter(Boolean).join(' ') : '');
   $('portal-sub').textContent = [constituencyLine(saved), partLine(saved)].filter(Boolean).join(' · ');
   setBanner(saved);
   fillSectionFilter();
   fillAgeFilter();
-  $('offline-note').textContent = navigator.onLine ? 'डेटा इस डिवाइस पर सहेजा गया है · offline उपलब्ध' : 'ऑफ़लाइन मोड · सहेजी गई सूची';
+  network();
   message('');
   document.dispatchEvent(new Event('matdaan-directory'));
   runSearch();
@@ -197,31 +201,92 @@ async function dataUrl(blob) {
     reader.readAsDataURL(blob);
   });
 }
-async function fetchBanner(meta) {
+async function fetchBanner(meta, signal) {
   if (!meta.banner) return null;
-  const response = await fetch('/api/v1/client/media/banner', {credentials:'same-origin', cache:'no-store'});
+  const response = await fetch('/api/v1/client/media/banner', {credentials:'same-origin', cache:'no-store', signal});
   return response.ok ? dataUrl(await response.blob()) : null;
 }
-async function syncDirectory() {
-  const meta = await api('/directory/meta');
-  const rows = [];
-  let after = null;
-  do {
-    const page = await api('/directory' + (after ? '?after=' + encodeURIComponent(after) : ''));
-    rows.push(...page.items);
-    after = page.next;
-    $('sync').textContent = 'Saving voter list on this device · ' + rows.length.toLocaleString('en-IN') + (meta.voters ? ' / ' + Number(meta.voters).toLocaleString('en-IN') : '');
-  } while (after);
-  meta.bannerUrl = await fetchBanner(meta);
-  await savePack(meta, rows);
-  $('sync').textContent = '';
-  return readPack();
+let syncFlight;
+let sessionGeneration = 0;
+let directoryPending = false;
+
+function activity(text = '', count, total, retry = false) {
+  $('directory-activity').hidden = !text;
+  $('sync').textContent = text;
+  $('sync-progress').hidden = !text || retry || count === undefined;
+  $('sync').classList.toggle('loading-line', Boolean(text) && !retry);
+  $('sync-retry').hidden = !retry;
+  if (total > 0) {
+    $('sync-progress').max = total;
+    $('sync-progress').value = count ?? 0;
+  } else $('sync-progress').removeAttribute('value');
+}
+
+function cancelDirectory() {
+  sessionGeneration++;
+  syncFlight?.controller.abort();
+  syncFlight = null;
+  directoryPending = false;
+  $('refresh-data').disabled = false;
+  activity();
+}
+
+function syncDirectory(meta, preview = false) {
+  if (syncFlight) return syncFlight.promise;
+  const controller = new AbortController();
+  const signal = controller.signal;
+  $('refresh-data').disabled = true;
+  activity('Opening your directory / सूची खुल रही है…');
+  async function download() {
+    meta ??= await api('/directory/meta', undefined, signal);
+    signal.throwIfAborted();
+    if (preview) {
+      directoryPending = true;
+      showDirectory({...meta, records: []});
+    }
+    const banner = fetchBanner(meta, signal).then(url => {
+      if (preview && !signal.aborted && url) setBanner({...meta, bannerUrl:url});
+      return url;
+    }).catch(() => null);
+    const rows = [];
+    let after = null;
+    do {
+      const count = rows.length.toLocaleString('en-IN');
+      const total = Number(meta.voters || 0).toLocaleString('en-IN');
+      activity('Loading voters / मतदाता सूची · ' + count + ' / ' + total, rows.length, meta.voters);
+      const page = await api('/directory?limit=2000' + (after ? '&after=' + encodeURIComponent(after) : ''), undefined, signal);
+      rows.push(...page.items);
+      after = page.next;
+    } while (after);
+    activity('Preparing your directory for offline use…', rows.length, meta.voters);
+    meta.bannerUrl = await banner;
+    signal.throwIfAborted();
+    let stored = true;
+    try { await savePack(meta, rows); } catch { stored = false; }
+    signal.throwIfAborted();
+    directoryPending = false;
+    showDirectory({...meta, records:rows, total:meta.voters, offlineSaved:stored});
+    activity(stored ? '' : 'Directory ready. Offline saving failed. Check the free space on this device.', undefined, undefined, !stored);
+  }
+  const promise = download().catch(error => {
+    if (signal.aborted) return;
+    if (!$('app').hidden) activity('Directory could not be loaded. Check your connection and try again.', undefined, undefined, true);
+    throw error;
+  }).finally(() => {
+    if (syncFlight?.controller === controller) {
+      syncFlight = null;
+      $('refresh-data').disabled = false;
+    }
+  });
+  syncFlight = {controller, promise};
+  return promise;
 }
 function watchSession() {
   events?.close();
   events = new EventSource('/api/v1/client/session/events');
   events.addEventListener('revoked', async () => {
     events.close();
+    cancelDirectory();
     onlineSession = false;
     await clearPack();
     showGate('This subscription is no longer active.');
@@ -302,16 +367,31 @@ async function fallbackSearch(request) {
 }
 function runSearch(delay=0) {
   clearTimeout(searchTimer);
+  if (directoryPending) {
+    $('results').replaceChildren();
+    $('result-count').textContent = '';
+    $('more').hidden = true;
+    $('search-feedback').hidden = false;
+    $('search-feedback').textContent = 'Search will be ready when the directory finishes loading.';
+    return;
+  }
+  $('search-feedback').hidden = true;
   const filters=activeFilters();
   const request={revision:++searchRevision,query:$('query').value,filters};
   $('filter-count').textContent=String([filters.part,filters.section,filters.gender,filters.ageGroup,filters.sort!=='sr'].filter(Boolean).length || '');
   $('results').setAttribute('aria-busy','true');
   searchTimer=setTimeout(()=>{
+    $('search-feedback').hidden = false;
+    $('search-feedback').classList.add('loading-line');
+    $('search-feedback').textContent = 'Searching / खोज जारी…';
     if(searchWorker)searchWorker.postMessage(request);
     else fallbackSearch(request);
   },delay===80 ? 80 : 0);
 }
 function displayMatches(indices) {
+  $('search-feedback').classList.remove('loading-line');
+  $('search-feedback').hidden = indices.length > 0;
+  $('search-feedback').textContent = records.length ? 'No matching voters. Try a different name or reset your filters.' : 'No voters in your assigned directory.';
   matches=indices;
   shown=0;
   $('results').replaceChildren();
@@ -329,7 +409,7 @@ function reveal() {
 }
 function actionIcon(name) {
   const icon = document.createElement('i');
-  icon.className = 'fa-solid fa-' + name;
+  icon.className = 'fa-regular fa-' + name;
   icon.setAttribute('aria-hidden','true');
   return icon;
 }
@@ -344,11 +424,13 @@ function voterCard(row) {
   sr.textContent = '#' + row.sr_no;
   const epic = document.createElement('div');
   epic.className = 'voter-card__epic';
-  epic.textContent = row.epic_no || '—';
+  epic.textContent = row.epic_no || '';
+  epic.hidden = !row.epic_no;
   left.append(sr, epic);
   const badge = document.createElement('span');
   badge.className = 'voter-card__badge';
   badge.textContent = [genderLabel(row), row.age ? row.age + ' वर्ष' : ''].filter(Boolean).join(' • ');
+  badge.hidden = !badge.textContent;
   top.append(left, badge);
   const name = document.createElement('div');
   name.className = 'voter-card__name';
@@ -363,7 +445,7 @@ function voterCard(row) {
   const relative = document.createElement('div');
   relative.className = 'relative-name';
   relative.textContent = relationLine(row);
-  if (relative.textContent) relative.prepend(actionIcon('user-group'));
+  if (relative.textContent) relative.prepend(actionIcon('user'));
   relative.hidden = !relative.textContent;
   meta.textContent = [row.house_no ? 'मकान सं.: ' + row.house_no : '', row.section ? 'अनुभाग: ' + row.section : ''].filter(Boolean).join('  ');
   const actions = document.createElement('div');
@@ -378,7 +460,7 @@ function voterCard(row) {
   slip.type = 'button';
   slip.className = 'green';
   slip.textContent = 'मतदाता पर्ची / Slip';
-  slip.prepend(actionIcon('ticket'));
+  slip.prepend(actionIcon('file-lines'));
   slip.onclick = () => openSlip(row);
   actions.append(details, slip);
   card.append(top, name, relative, meta, actions);
@@ -522,6 +604,7 @@ function slipHtml(row) {
   return wrap;
 }
 function openSlip(row) {
+  $('slip-status').textContent = '';
   activeRow = row;
   $('slip-preview').replaceChildren(slipHtml(row));
   $('slip-dialog').showModal();
@@ -678,12 +761,13 @@ $('reset-filters').onclick = () => {
   runSearch();
 };
 $('more').onclick = reveal;
+$('sync-retry').onclick = () => $('refresh-data').click();
 $('refresh-data').onclick = async () => {
-  if (!navigator.onLine) { $('sync').textContent = 'Connect once to update the saved directory.'; return; }
-  $('refresh-data').disabled = true;
-  try { showDirectory(await syncDirectory()); }
-  catch { $('sync').textContent = 'The saved directory could not be updated.'; }
-  finally { $('refresh-data').disabled = false; }
+  if (!navigator.onLine) {
+    activity('Connect to the internet to refresh your directory.', undefined, undefined, true);
+    return;
+  }
+  try { await syncDirectory(undefined, !pack?.client_id); } catch { /* The activity panel offers a retry. */ }
 };
 for (const dialog of document.querySelectorAll('.portal-dialog')) {
   dialog.addEventListener('click', event => {
@@ -691,7 +775,15 @@ for (const dialog of document.querySelectorAll('.portal-dialog')) {
   });
   for (const close of dialog.querySelectorAll('[data-close]')) close.onclick = () => dialog.close();
 }
-$('slip-download').onclick = () => downloadSlip().catch(() => $('sync').textContent = 'Slip PNG could not be created.');
+$('slip-download').onclick = async () => {
+  $('slip-download').disabled = true;
+  const status = $('slip-status');
+  status.textContent = 'Preparing slip / पर्ची बन रही है…';
+  status.classList.add('loading-line');
+  try { await downloadSlip(); status.textContent = 'Download started / डाउनलोड शुरू हुआ'; }
+  catch { status.textContent = 'The slip could not be created. Please try again.'; }
+  finally { status.classList.remove('loading-line'); $('slip-download').disabled = false; }
+};
 $('slip-print').onclick = () => window.print();
 $('slip-text').onclick = () => {
   if (!activeRow) return;
@@ -713,11 +805,17 @@ $('slip-whatsapp').onclick = async () => {
   window.open(url, '_blank', 'noopener');
 };
 $('logout').onclick = async () => {
+  cancelDirectory();
+  $('logout').disabled = true;
+  activity('Signing out / लॉगआउट…');
   try { await api('/auth/logout', {}); } catch { /* local cleanup still runs */ }
   events?.close();
   onlineSession = false;
   await clearPack();
   $('gate').reset();
+  $('enter').disabled = false;
+  $('logout').disabled = false;
+  activity();
   showGate('Signed out. The saved directory was removed from this device.');
 };
 $('offline-entry').onclick = () => { if (usable(pack)) showDirectory({...pack, records}); };
@@ -725,29 +823,48 @@ $('gate').onsubmit = async event => {
   event.preventDefault();
   if (invalidLink) { message(linkHelp); return; }
   const button = event.target.querySelector('button');
+  if (button.disabled) return;
+  const generation = ++sessionGeneration;
   button.disabled = true;
+  $('gate').setAttribute('aria-busy', 'true');
+  $('gate-progress').textContent = 'Checking your key / कुंजी की जाँच…';
+  $('gate-progress').hidden = false;
   message('');
   try {
     await api('/auth/login', {key: $('key').value.trim(), ...(accessLink ? {access:accessLink} : {})});
     accessLink = null;
     onlineSession = true;
-    $('sync').textContent = 'Downloading the voter directory…';
-    try {
-      showDirectory(await syncDirectory());
-    } catch {
-      showDirectory({client_name: 'Matdaan', records: [], parts: [], total: 0});
-      $('sync').textContent = 'Signed in. The voter list could not be saved on this device yet.';
-    }
     watchSession();
+    $('gate-progress').textContent = 'Opening dashboard / डैशबोर्ड खुल रहा है…';
+    try {
+      const meta = await api('/directory/meta');
+      if (generation !== sessionGeneration) return;
+      // Discard other accounts’ cached records and drafts before showing this directory.
+      const cached = await withStore('readonly', store => store.get('meta')).catch(() => null);
+      if (cached && String(cached.client_id) !== String(meta.client_id)) await clearPack();
+      if (generation !== sessionGeneration) return;
+      await syncDirectory(meta, true);
+    } catch {
+      if (generation !== sessionGeneration) return;
+      if ($('app').hidden) {
+        directoryPending = true;
+        showDirectory({records: [], parts: []});
+      }
+      activity('Signed in. The directory could not be loaded. Try again to open it.', undefined, undefined, true);
+    }
     $('gate').reset();
   } catch (error) {
     message(error.status === 401 || error.status === 400 ? 'Open your private client link and enter its four-digit key.' : 'Sign-in could not be completed. Try again.');
-  } finally { button.disabled = false; }
+  } finally {
+    button.disabled = false;
+    $('gate').removeAttribute('aria-busy');
+    $('gate-progress').hidden = true;
+  }
 };
 function network() {
   $('net').textContent = navigator.onLine ? 'Online' : 'Offline';
   $('net').className = navigator.onLine ? 'net-pill' : 'net-pill offline';
-  if (pack) $('offline-note').textContent = navigator.onLine ? 'डेटा इस डिवाइस पर सहेजा गया है · offline उपलब्ध' : 'ऑफ़लाइन मोड · सहेजी गई सूची';
+  if (pack) $('offline-note').textContent = directoryPending ? '' : pack.offlineSaved === false ? 'Available for this session.' : navigator.onLine ? 'डेटा इस डिवाइस पर सहेजा गया है · offline उपलब्ध' : 'ऑफ़लाइन मोड · सहेजी गई सूची';
 }
 window.addEventListener('online', network);
 window.addEventListener('offline', network);
@@ -766,16 +883,25 @@ const invalidLink = accessValues.length > 0 && !accessLink;
 const linkHelp = 'This private link is incomplete. Copy the private link again from your administrator.';
 if (incoming.search || incoming.hash) history.replaceState(null, '', location.pathname);
 network();
-readPack().then(async saved => {
+const startupGeneration = sessionGeneration;
+if (!invalidLink && !accessLink) {
+  $('gate-progress').textContent = 'Opening workspace / पोर्टल खुल रहा है…';
+  $('gate-progress').hidden = false;
+}
+(invalidLink || accessLink ? Promise.resolve(null) : readPack().catch(() => null)).then(async saved => {
+  if (startupGeneration !== sessionGeneration) return;
   if (invalidLink || accessLink) { showGate(invalidLink ? linkHelp : ''); return; }
   if (usable(saved)) { pack = saved; records = saved.records; showDirectory(saved); }
   try {
     await api('/session');
+    if (startupGeneration !== sessionGeneration) return;
     onlineSession = true;
-    if (!usable(saved) || !saved.records) showDirectory(await syncDirectory());
+    watchSession();
+    if (!usable(saved) || !saved.records) await syncDirectory(undefined, true);
     else {
       const meta = await api('/directory/meta');
-      if (String(meta.client_id) !== String(saved.client_id) || meta.version !== saved.version || meta.expires_at !== saved.expires_at) showDirectory(await syncDirectory());
+      if (startupGeneration !== sessionGeneration) return;
+      if (String(meta.client_id) !== String(saved.client_id) || meta.version !== saved.version || meta.expires_at !== saved.expires_at) await syncDirectory(meta, true);
       else {
         const bannerChanged = Boolean(meta.banner) !== Boolean(saved.bannerUrl) ||
           (meta.banner && meta.banner_version !== saved.banner_version);
@@ -791,8 +917,11 @@ readPack().then(async saved => {
         }
       }
     }
-    watchSession();
   } catch {
-    if (!usable(saved)) showGate();
+    if (startupGeneration === sessionGeneration && !usable(saved) && $('app').hidden) showGate();
   }
-}).catch(() => showGate());
+}).catch(() => {
+  if (startupGeneration === sessionGeneration) showGate();
+}).finally(() => {
+  if (startupGeneration === sessionGeneration) $('gate-progress').hidden = true;
+});
