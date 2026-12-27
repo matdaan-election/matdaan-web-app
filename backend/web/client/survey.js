@@ -17,7 +17,7 @@ function voterSurvey(id, clientId, cachedFields) {
   panel.className = 'survey-panel';
   panel.innerHTML = '<h3><i class="fa-solid fa-clipboard-list" aria-hidden="true"></i> Survey / सर्वेक्षण</h3>' +
     '<fieldset disabled><legend>Add a response / नया उत्तर</legend><div class="survey-options"></div>' +
-    '<label class="survey-consent"><input type="checkbox" required> The voter voluntarily provided these answers and agreed to save them.</label></fieldset>' +
+    '<label class="survey-consent"><input type="checkbox" required> The voter voluntarily agreed to save this response.</label></fieldset>' +
     '<p role="status" aria-live="polite"></p><div class="survey-actions"><button type="submit" disabled>Save survey / सहेजें</button>' +
     '<button type="button" class="secondary" hidden>Refresh survey</button></div><details hidden><summary>Recent responses</summary><ol></ol></details>';
   const fields = panel.querySelector('fieldset');
@@ -32,24 +32,61 @@ function voterSurvey(id, clientId, cachedFields) {
   function busy(value) { fields.disabled = save.disabled = value; }
   function renderFields() {
     options.replaceChildren();
-    for (const field of permitted) {
+    const flags=document.createElement('div');
+    flags.className='survey-tiles';
+    const more=document.createElement('details');
+    more.className='survey-more';
+    const summary=document.createElement('summary');
+    summary.textContent='More details / अधिक जानकारी';
+    more.append(summary);
+    const sections=new Map();
+    function section(parent,title){
+      const group=document.createElement('fieldset');
+      const legend=document.createElement('legend');
+      legend.textContent=title;
+      group.append(legend);parent.append(group);
+      return group;
+    }
+    const support=permitted.find(f=>f.name==='support_status');
+    if(support){
+      const group=section(options,'Support status / समर्थन स्थिति');
+      const tiles=document.createElement('div');tiles.className='survey-tiles';
+      for(const value of support.options){
+        const label=document.createElement('label');
+        const radio=document.createElement('input');
+        radio.name=support.name;radio.type='radio';radio.value=value;
+        radio.checked=draft?.answers[support.name]===value;
+        label.append(radio,actionIcon({Supporter:'thumbs-up',Neutral:'minus',Opposed:'thumbs-down'}[value]),document.createTextNode(value));
+        tiles.append(label);
+      }
+      const clear=document.createElement('button');
+      clear.type='button';clear.className='secondary';clear.textContent='Clear choice';
+      clear.onclick=()=>{for(const input of tiles.querySelectorAll('input'))input.checked=false;fields.dispatchEvent(new Event('input'));};
+      group.append(tiles,clear);
+    }
+    const icons={reported_shifted:'location-dot',reported_deceased:'xmark',slip_printed:'print',vip:'star',voted:'check'};
+    if(permitted.some(f=>f.type==='checkbox'))section(options,'Flags / स्थिति').append(flags);
+    for (const field of permitted.filter(f=>f!==support)) {
       const item = document.createElement('label');
-      const input = document.createElement(field.type === 'select' || field.type === 'textarea' ? field.type : 'input');
+      const input = document.createElement(field.type === 'textarea' ? 'textarea' : 'input');
       input.name = field.name;
       if (input.tagName === 'INPUT') input.type = field.type;
-      if (field.type === 'select') input.append(new Option('Choose…',''), ...field.options.map(option=>new Option(option)));
       if (field.type === 'tel') input.pattern = '[+]?[0-9\\s\\(\\)\\-]{6,20}';
       if (['text','textarea'].includes(field.type)) input.maxLength = field.type === 'textarea' ? 1000 : 160;
       const previous = draft?.answers[field.name];
       if (field.type === 'checkbox') {
         input.checked = previous === true;
-        item.append(input, document.createTextNode(field.label));
+        item.append(input,actionIcon(icons[field.name] || 'check'),document.createTextNode(field.label));
+        flags.append(item);
       } else {
+        const title=field.type==='tel'?'Contact / संपर्क':'Personal information / व्यक्तिगत जानकारी';
+        if(!sections.has(title))sections.set(title,section(more,title));
         input.value = previous || '';
         item.className = 'survey-field';item.append(document.createTextNode(field.label),input);
+        sections.get(title).append(item);
       }
-      options.append(item);
     }
+    if(sections.size)options.append(more);
   }
   function showHistory(entries) {
     const list = history.querySelector('ol');
@@ -59,7 +96,7 @@ function voterSurvey(id, clientId, cachedFields) {
       const stamp = new Date(entry.created_at);
       const answers = permitted.filter(f=>entry.answers[f.name] !== undefined).map(f=>
         f.type === 'checkbox' ? f.label : f.label + ' · ' + entry.answers[f.name]);
-      item.textContent = stamp.toLocaleString() + ' — ' + answers.join(', ');
+      item.textContent = stamp.toLocaleString() + ' — ' + (answers.join(', ') || 'No answers provided');
       list.append(item);
     }
     history.hidden = !list.children.length;
@@ -77,7 +114,7 @@ function voterSurvey(id, clientId, cachedFields) {
       }
       renderFields();
       if (!permitted.length) throw new Error();
-      status.textContent = draft ? 'Draft saved on this device. Save online to sync.' : 'Only fill in answers the voter gives.';
+      status.textContent = draft ? 'Draft saved on this device. Save online to sync.' : 'All survey fields are optional.';
       busy(false);
     } catch {
       status.textContent = 'Survey unavailable. Check your connection and refresh.';
@@ -90,10 +127,10 @@ function voterSurvey(id, clientId, cachedFields) {
     event.preventDefault();
     const answers = {};
     for (const input of options.querySelectorAll('[name]')) {
+      if(input.type==='radio' && !input.checked)continue;
       const value = input.type === 'checkbox' ? input.checked : input.value.trim();
       if (value) answers[input.name] = value;
     }
-    if (!Object.keys(answers).length) {status.textContent='Enter an answer before saving.';return;}
     const same = draft?.submission_id && JSON.stringify(draft.answers) === JSON.stringify(answers);
     draft = {submission_id:same ? draft.submission_id : crypto.randomUUID(), voluntary:true, answers};
     busy(true);

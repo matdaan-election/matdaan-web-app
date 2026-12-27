@@ -53,3 +53,6 @@ export const SurveyEntry = collection('survey_entries', {
   answers:{type:new Schema(Object.fromEntries(surveyFields.map(field=>
     [field.name,field.type==='checkbox' ? Boolean : String])),{_id:false,strict:'throw'}),required:true}
 }, [[{client_id:1,submission_id:1},unique],[{client_id:1,part_id:1,voter_key:1,created_at:-1},{}]]);
+
+// Preserve an explicitly submitted response with every optional answer omitted.
+SurveyEntry.schema.set('minimize', false);

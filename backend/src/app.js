@@ -41,7 +41,7 @@ export function buildApp({adminOrigin,clientOrigin}){
   app.disable('x-powered-by');
   app.use(helmet({referrerPolicy:{policy:'no-referrer'}}));
   app.use((req,res,next)=>{res.set('Cache-Control','no-store');next();});
-  for(const [route,file] of [['/','client/index.html'],['/admin','admin/index.html'],['/admin/manage.js','admin/manage.js'],['/admin/clients.js','admin/clients.js'],['/admin/constituency.js','admin/data.js'],['/assets/access.js','access.js'],['/assets/matdaan.css','matdaan.css'],['/client/app.js','client/app.js'],['/client/workspace.js','client/workspace.js'],['/client/survey.js','client/survey.js'],['/client/workspace.css','client/workspace.css'],['/sw.js','sw.js'],['/manifest.webmanifest','manifest.webmanifest']]){
+  for(const [route,file] of [['/','client/index.html'],['/admin','admin/index.html'],['/admin/manage.js','admin/manage.js'],['/admin/clients.js','admin/clients.js'],['/admin/constituency.js','admin/data.js'],['/assets/access.js','access.js'],['/assets/matdaan.css','matdaan.css'],['/client/app.js','client/app.js'],['/client/workspace.js','client/workspace.js'],['/client/survey.js','client/survey.js'],['/client/search-worker.js','client/search-worker.js'],['/client/workspace.css','client/workspace.css'],['/sw.js','sw.js'],['/manifest.webmanifest','manifest.webmanifest']]){
     app.get(route,(_req,res)=>res.sendFile(fileURLToPath(new URL('../web/'+file,import.meta.url))));
   }
   for (const asset of ['css/fontawesome.min.css','css/solid.min.css','webfonts/fa-solid-900.woff2']) {
@@ -130,7 +130,7 @@ export function buildApp({adminOrigin,clientOrigin}){
         const assembly=await Assembly.findById(req.account.vidhan_sabha_id).select('name_en name_hi ac_number').lean();
         res.json({
           client_id:req.account._id,survey_enabled:req.account.survey_enabled === true,survey_fields:assignedFields(req.account),client_name:req.account.client_name,campaign_title:req.account.campaign_title||'',slogan:req.account.slogan||'',helpline:req.account.helpline||'',adv_banner_caption:req.account.adv_banner_caption||'',
-          expires_at:req.account.expires_at,banner:Boolean(req.account.adv_banner_enabled),
+          expires_at:req.account.expires_at,banner:Boolean(req.account.adv_banner_enabled),banner_version:req.account.updated_at,
           constituency:assembly?.name_hi||assembly?.name_en||'',constituency_en:assembly?.name_en||'',ac_number:assembly?.ac_number??null,
           version:parts.reduce((sum,part)=>sum+(part.data_version||0)*100000+(part.total_voters||0),0),
           voters:parts.reduce((sum,part)=>sum+(part.total_voters||0),0),

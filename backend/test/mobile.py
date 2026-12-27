@@ -1,3 +1,4 @@
+import base64
 import json
 import shutil
 import subprocess
@@ -40,14 +41,17 @@ try:
             page.goto(f"http://127.0.0.1:{port}/#access=truncated")
             expect(page.locator("#status")).to_contain_text("incomplete")
             page.unroute("**/api/v1/client/auth/login")
-            survey = {"fields":[{"name":"reported_shifted","type":"checkbox","label":"Reported shifted"}],"history":[]}
+            survey = {"fields":[{"name":"reported_shifted","type":"checkbox","label":"Reported shifted"},{"name":"support_status","type":"select","label":"Support status","options":["Supporter","Neutral","Opposed"]},{"name":"notes","type":"textarea","label":"Notes"}],"history":[]}
             def directory(route):
                 endpoint = route.request.url.split("/api/v1/client/")[-1]
                 part = {"part_no": 2, "polling_station_name": "Fixture", "total_voters": 1}
                 data = {}
                 if endpoint == "directory/meta":
                     data = {"client_id":"fixture", "survey_enabled":True, "client_name":"Fixture", "parts":[part], "voters":1,
-                            "expires_at":"2099-01-01", "version":1}
+                            "expires_at":"2099-01-01", "version":1, "banner":width!=375}
+                elif endpoint == "media/banner":
+                    route.fulfill(content_type="image/png",body=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="))
+                    return
                 elif "/survey?client=fixture" in endpoint:
                     if route.request.method == "POST":
                         body = route.request.post_data_json
@@ -61,6 +65,15 @@ try:
             page.goto(f"http://127.0.0.1:{port}/")
             page.locator("#dash-total").wait_for(state="visible")
             assert page.locator("#dash-total").inner_text()=="1"
+            expect(page.locator("#site-header #dashboard-banner")).to_be_visible()
+            banner=page.locator("#site-header #banner")
+            if width==375:
+                expect(banner).to_be_hidden()
+                expect(page.locator("#banner-fallback")).to_be_visible()
+            else:
+                expect(banner).to_be_visible()
+                page.wait_for_function("document.getElementById('banner').naturalWidth > 0")
+            expect(page.locator("#site-header #portal-title")).to_be_hidden()
             for section in ("lists","search","report","home"):
                 page.locator(f"#workspace-nav [data-go={section}]").click()
                 assert page.locator(f"#view-{section}").is_visible()
@@ -79,9 +92,9 @@ try:
             page.locator("#filter-toggle").click()
             for term in ("relative", "fixture relative", "Relative Fixture"):
                 page.locator("#query").fill(term)
-                assert page.locator(".voter-card").count() == 1
+                expect(page.locator(".voter-card")).to_have_count(1)
             page.locator("#query").fill("fixture missing")
-            assert page.locator(".voter-card").count() == 0
+            expect(page.locator(".voter-card")).to_have_count(0)
             page.locator("#query").fill("")
             assert page.locator(".relative-name").inner_text().endswith("Relative fixture")
             page.locator(".voter-card__actions button").first.click()
@@ -91,7 +104,12 @@ try:
               return foot.bottom <= box.bottom && foot.bottom <= innerHeight &&
                 [...e.children].every(b => b.getBoundingClientRect().bottom <= foot.bottom);
             }""")
+            page.locator("#show-survey").click()
             panel = page.locator(".survey-panel")
+            panel.get_by_label("Neutral",exact=True).check()
+            panel.get_by_role("button",name="Clear choice").click()
+            panel.get_by_text("More details",exact=False).click()
+            panel.get_by_label("Notes",exact=True).fill("Voluntary fixture")
             panel.get_by_label("Reported shifted", exact=False).check()
             panel.get_by_label("The voter voluntarily", exact=False).check()
             page.context.set_offline(True)
@@ -100,12 +118,18 @@ try:
             page.context.set_offline(False)
             page.locator("#detail-dialog [data-close]").first.click()
             page.locator(".voter-card__actions button").first.click()
+            page.locator("#show-survey").click()
             expect(panel.get_by_role("status")).to_contain_text("Draft saved")
             assert panel.get_by_label("Reported shifted", exact=False).is_checked()
             panel.get_by_label("The voter voluntarily", exact=False).check()
             panel.get_by_role("button", name="Save survey", exact=False).click()
             expect(panel.get_by_role("status")).to_contain_text("Saved to server")
             assert survey["history"][0]["answers"]["reported_shifted"]
+            assert survey["history"][0]["answers"]=={"reported_shifted":True,"notes":"Voluntary fixture"}
+            panel.get_by_label("The voter voluntarily",exact=False).check()
+            panel.get_by_role("button",name="Save survey",exact=False).click()
+            expect(panel.get_by_role("status")).to_contain_text("Saved to server")
+            assert len(survey["history"])==2 and survey["history"][1]["answers"]=={}
             page.locator("#detail-slip").click()
             assert "Relative fixture" in page.locator("#slip-preview .relative-row").inner_text()
             assert page.locator("#slip-dialog").evaluate("e => e.offsetWidth === innerWidth && Math.abs(e.offsetHeight - innerHeight) <= 1")
