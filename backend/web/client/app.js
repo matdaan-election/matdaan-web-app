@@ -48,15 +48,31 @@ async function readPack(unlockKey) {
   if (!meta || (meta.locked && !unlockKey)) return null;
   const dbKey = unlockKey || (meta.sealed && await withStore('readonly', store => store.get('unlock')));
   if (meta.sealed && !dbKey) return null;
-  // Read only the row chunks. Metadata and the active key live outside this range.
-  const chunks = await withStore('readonly', store => store.getAll(IDBKeyRange.bound('chunk-', 'chunk-\uffff')));
-  const records = [];
-  for (const chunk of chunks) {
-    const rows = meta.sealed ? JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt(
-      {name:'AES-GCM', iv:chunk.iv}, dbKey, chunk.bytes))) : chunk;
-    records.push(...rows);
+  // Reading all encrypted buffers at once can exhaust memory on phones with large rolls.
+  const database = await db();
+  function read(operation) {
+    return new Promise((resolve, reject) => {
+      const request = operation(database.transaction('pack').objectStore('pack'));
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
   }
-  return {...meta, records};
+  try {
+    const keys = await read(store => store.getAllKeys(IDBKeyRange.bound('chunk-', 'chunk-\uffff')));
+    const records = [];
+    const decoder = new TextDecoder();
+    for (const key of keys) {
+      const chunk = await read(store => store.get(key));
+      if (!chunk) return null;
+      const rows = meta.sealed ? JSON.parse(decoder.decode(await crypto.subtle.decrypt(
+        {name:'AES-GCM', iv:chunk.iv}, dbKey, chunk.bytes))) : chunk;
+      records.push(...rows);
+    }
+    const current = await read(store => store.get('meta'));
+    if (!current || current.client_id !== meta.client_id || current.savedAt !== meta.savedAt ||
+        (!unlockKey && current.locked)) return null;
+    return {...current, records};
+  } finally { database.close(); }
 }
 
 async function savePack(meta, rows, signal) {
