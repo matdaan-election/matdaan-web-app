@@ -11,8 +11,9 @@
   function navigate(next, focus = true) {
     if (!screens[next]) return;
     screen = next;
-    $('site-header').classList.toggle('dashboard-header',next==='home');
-    $('dashboard-banner').hidden=next!=='home';
+    const showBanner = next === 'home' || next === 'search';
+    $('site-header').classList.toggle('dashboard-header', showBanner);
+    $('dashboard-banner').hidden = !showBanner;
     document.querySelectorAll('[data-view]').forEach(panel => { panel.hidden = panel.dataset.view !== next; });
     for (const button of $('workspace-nav').children) {
       if (button.dataset.go === next) button.setAttribute('aria-current', 'page');

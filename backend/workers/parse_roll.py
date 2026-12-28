@@ -30,6 +30,7 @@ ALIASES = {
     "age_group": ["age group", "आयु वर्ग"],
     "gender": ["gender", "लिंग"],
     "section": ["section", "अनुभाग"],
+    "address": ["address", "residential address", "voter address", "पता", "मतदाता का पता"],
     "page_no": ["page no", "page number", "पृष्ठ संख्या", "पृष्ठ सं.", "पृष्ठ सं"],
     "photo_status": ["photo status", "फोटो स्थिति"],
     "part_no": ["part no", "part number", "भाग संख्या"],

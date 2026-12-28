@@ -237,3 +237,26 @@ body.client-page:not(.portal-active) {background:radial-gradient(ellipse at 15% 
 
 #slip-status {grid-column:1/-1;margin:0;color:var(--muted)}
 #slip-status:empty {display:none}
+
+/* Compact visual rhythm while retaining touch targets and browser text scaling. */
+.client-page {font-size:.9rem}
+#page-title {font-size:clamp(1.45rem,3vw,2rem)}
+#workspace-toolbar {margin-block:6px 14px}
+.client-page .workspace-hero h3 {font-size:clamp(1.35rem,3vw,2rem)}
+#dashboard-banner .banner-image {max-height:7rem}
+.metric-grid article {padding:clamp(12px,2vw,19px)}
+.metric-grid strong {font-size:clamp(1.35rem,3vw,1.95rem);margin-top:4px}
+.metric-grid article>i {width:32px;height:32px;font-size:1rem;margin-bottom:6px}
+.home-actions button,.client-page .station-row {padding:10px 13px}
+.client-page .voter-card {padding:14px;gap:6px}
+.client-page .voter-card__name {font-size:1.08rem}
+.client-page .detail-table :is(th,td) {padding:10px 8px;font-size:.86rem}
+.survey-panel {padding:.9rem}
+.survey-panel h3 {font-size:1.05rem}
+.survey-options .support-options {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.support-options label[data-support] {color:var(--choice);border-color:var(--choice);background:var(--pale);justify-content:center;gap:5px;font-weight:500;min-width:0;padding:6px 3px;font-size:.82rem}
+.support-options [data-support=supporter] {--choice:#206748;--pale:#ecf6ef}
+.support-options [data-support=neutral] {--choice:#245b95;--pale:#eff5fc}
+.support-options [data-support=opposed] {--choice:#a0313a;--pale:#fcf1f2}
+.support-options label[data-support]:has(:checked) {background:var(--choice);border-color:var(--choice);color:white;box-shadow:inset 0 0 0 2px var(--pale);font-weight:650}
+@media(max-width:400px){.support-options label[data-support] {flex-direction:column;gap:2px}}

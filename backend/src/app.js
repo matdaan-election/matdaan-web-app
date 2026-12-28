@@ -1,3 +1,4 @@
+import {createHmac} from 'node:crypto';
 import {assignedFields} from './survey-fields.js';
 import {surveyRoutes} from './surveys.js';
 import express from 'express';
@@ -126,10 +127,24 @@ export function buildApp({adminOrigin,clientOrigin}){
         res.json({assisted_lookup:process.env.ASSISTED_LOOKUP_ENABLED==='true',client_name,helpline,logo_url,campaign_title,slogan,adv_banner_enabled,adv_banner_url,adv_banner_caption});
       });
       router.get('/directory/meta',async(req,res)=>{
-        const parts=await Part.find(partFilter(req.account)).select('part_no polling_station_name polling_station_address total_voters data_version workbook_summary').sort({part_no:1}).limit(2000).lean();
+        const parts=await Part.find(partFilter(req.account)).select('part_no polling_station_name polling_station_address total_voters data_version active_import_id workbook_summary').sort({part_no:1}).limit(2000).lean();
         const assembly=await Assembly.findById(req.account.vidhan_sabha_id).select('name_en name_hi ac_number').lean();
+        let cache;
+        if (req.query.cache === 'sealed-v1') {
+          // Every assignment and active import participates, even for equal-sized rolls.
+          const revision = digest(JSON.stringify([req.account.vidhan_sabha_id, parts.map(p =>
+            [p._id, p.part_no, p.active_import_id, p.data_version, p.total_voters])]));
+          const id = req.account._id;
+          let owner = await Client.findById(id).select('+directory_cache_secret').lean();
+          if (!owner?.directory_cache_secret) {
+            await Client.updateOne({_id:id, directory_cache_secret:{$exists:false}}, {$set:{directory_cache_secret:token()}});
+            owner = await Client.findById(id).select('+directory_cache_secret').lean();
+          }
+          const key = createHmac('sha256', owner.directory_cache_secret).update('directory-v1/' + id + '/' + revision).digest('base64');
+          cache = {revision, key};
+        }
         res.json({
-          client_id:req.account._id,survey_enabled:req.account.survey_enabled === true,survey_fields:assignedFields(req.account),client_name:req.account.client_name,campaign_title:req.account.campaign_title||'',slogan:req.account.slogan||'',helpline:req.account.helpline||'',adv_banner_caption:req.account.adv_banner_caption||'',
+          cache,client_id:req.account._id,survey_enabled:req.account.survey_enabled === true,survey_fields:assignedFields(req.account),client_name:req.account.client_name,campaign_title:req.account.campaign_title||'',slogan:req.account.slogan||'',helpline:req.account.helpline||'',adv_banner_caption:req.account.adv_banner_caption||'',
           expires_at:req.account.expires_at,banner:Boolean(req.account.adv_banner_enabled),banner_version:req.account.updated_at,
           constituency:assembly?.name_hi||assembly?.name_en||'',constituency_en:assembly?.name_en||'',ac_number:assembly?.ac_number??null,
           version:parts.reduce((sum,part)=>sum+(part.data_version||0)*100000+(part.total_voters||0),0),
@@ -145,10 +160,10 @@ export function buildApp({adminOrigin,clientOrigin}){
         if(!clauses.length)return res.json({items:[],next:null});
         const filter={$or:clauses};
         if(after)filter._id={$gt:new mongoose.Types.ObjectId(after)};
-        const rows=await Voter.find(filter).sort({_id:1}).limit(limit+1).maxTimeMS(8000).select('sr_no epic_no name_hi name_en relation_type relation_name_hi relation_name_en house_no age age_group gender section ward prabhag gat village colony page_no part_id').lean();
+        const rows=await Voter.find(filter).sort({_id:1}).limit(limit+1).maxTimeMS(8000).select('sr_no epic_no name_hi name_en relation_type relation_name_hi relation_name_en house_no age age_group gender section address ward prabhag gat village colony page_no part_id').lean();
         const items=rows.slice(0,limit).map(row=>{
           const part=partById.get(String(row.part_id));
-          return {id:row._id,sr_no:row.sr_no,epic_no:row.epic_no||'',name_hi:row.name_hi||'',name_en:row.name_en||'',relation_type:row.relation_type||'',relation_name_hi:row.relation_name_hi||'',relation_name_en:row.relation_name_en||'',house_no:row.house_no||'',age:row.age??null,age_group:row.age_group||'',gender:row.gender||'',section:row.section||'',ward:row.ward||'',prabhag:row.prabhag||'',gat:row.gat||'',village:row.village||'',colony:row.colony||'',page_no:row.page_no??null,part_no:part?.part_no??null,polling_station_name:part?.polling_station_name||'',polling_station_address:part?.polling_station_address||''};
+          return {id:row._id,sr_no:row.sr_no,epic_no:row.epic_no||'',name_hi:row.name_hi||'',name_en:row.name_en||'',relation_type:row.relation_type||'',relation_name_hi:row.relation_name_hi||'',relation_name_en:row.relation_name_en||'',house_no:row.house_no||'',age:row.age??null,age_group:row.age_group||'',gender:row.gender||'',section:row.section||'',address:row.address||'',ward:row.ward||'',prabhag:row.prabhag||'',gat:row.gat||'',village:row.village||'',colony:row.colony||'',page_no:row.page_no??null,part_no:part?.part_no??null,polling_station_name:part?.polling_station_name||'',polling_station_address:part?.polling_station_address||''};
         });
         res.json({items,next:rows.length>limit?rows[limit-1]._id:null});
       });
