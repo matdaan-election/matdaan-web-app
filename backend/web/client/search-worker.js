@@ -11,7 +11,7 @@ function append(batch) {
     rows.push({
       voter:norm([r.name_hi,r.name_en].join(' ')), relative:norm([r.relation_name_hi,r.relation_name_en].join(' ')),
       label:r.name_hi || r.name_en, part:String(r.part_no), serial:r.sr_no ?? 0,
-      address:norm([r.house_no,r.section,r.colony,r.village,r.ward,r.prabhag,r.gat].join(' ')),
+      address:norm([r.house_no,r.address,r.section,r.colony,r.village,r.ward,r.prabhag,r.gat].join(' ')),
       other:[r.epic_no,r.house_no,r.sr_no,r.relation_type].map(norm).join('\0'),
       gender:/पुरुष|^male$/i.test(r.gender) ? 'male' : /महिला|^female$/i.test(r.gender) ? 'female' : '',
       section:r.section, ageGroup:r.age_group

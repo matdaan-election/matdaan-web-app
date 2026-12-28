@@ -73,7 +73,7 @@ try:
                 assert pending_pages, "Directory request did not reach the controlled route"
                 return pending_pages.pop()
             def release_page():
-                data = {"items":[{"id":"0123456789abcdef01234567","part_no":2,"sr_no":12,"name_en":"Fixture","relation_name_en":"Relative fixture","section":"Shanti Colony","house_no":"18A"}],"next":None}
+                data = {"items":[{"id":"0123456789abcdef01234567","part_no":2,"sr_no":12,"name_en":"Fixture","relation_name_en":"Relative fixture","section":"Shanti Colony","address":"Cedar Road","house_no":"18A"}],"next":None}
                 take_page().fulfill(status=200,content_type="application/json",body=json.dumps(data))
             page.route("**/api/v1/client/**",directory)
             page.goto(f"http://127.0.0.1:{port}/#access={fixture_link}")
@@ -118,7 +118,7 @@ try:
             page.locator("#filter-toggle").click()
             assert page.locator("#filter-panel").is_visible()
             page.locator("#filter-toggle").click()
-            for term in ("relative", "fixture relative", "Relative Fixture", "colony 18A", "fixture shanti"):
+            for term in ("relative", "fixture relative", "Relative Fixture", "colony 18A", "fixture shanti", "cedar road"):
                 page.locator("#query").fill(term)
                 expect(page.locator(".voter-card")).to_have_count(1)
             page.locator("#query").fill("fixture missing")

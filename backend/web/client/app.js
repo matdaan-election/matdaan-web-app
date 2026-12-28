@@ -366,7 +366,7 @@ function buildSearch(input) {
   return row => {
     const voter = norm([row.name_hi, row.name_en].join(' '));
     const relative = norm([row.relation_name_hi, row.relation_name_en].join(' '));
-    const address = norm([row.house_no,row.section,row.colony,row.village,row.ward,row.prabhag,row.gat].join(' '));
+    const address = norm([row.house_no,row.address,row.section,row.colony,row.village,row.ward,row.prabhag,row.gat].join(' '));
     if (words.every(word => voter.includes(word) || relative.includes(word) || address.includes(word))) return true;
     return [row.epic_no, row.house_no, row.sr_no, row.relation_type].some(value => norm(value).includes(query));
   };
@@ -560,6 +560,7 @@ function openDetail(row) {
     detailRow('आयु / लिंग', [row.age ? row.age + ' वर्ष' : '', genderLabel(row)].filter(Boolean).join(' / ')),
     detailRow('मकान संख्या', row.house_no),
     detailRow('अनुभाग', row.section),
+    detailRow('पता / Address', row.address),
     detailRow('Ward / वार्ड', row.ward),
     detailRow('Prabhag / प्रभाग', row.prabhag),
     detailRow('Gat / गट', row.gat),
@@ -714,7 +715,7 @@ async function slipBlob() {
   if (relative) add(relative, 19);
   if (row.epic_no) add('EPIC   ' + row.epic_no, 19);
   add('भाग / Part ' + (row.part_no ?? '—') + '    ·    क्रम / Serial ' + (row.sr_no ?? '—'), 19);
-  add([row.house_no,row.section].filter(Boolean).join(' · '), 18);
+  add([row.house_no,row.address || row.section].filter(Boolean).join(' · '), 18);
   y += 14;
   add('मतदान केंद्र / Polling station', 18, 600);
   add([row.polling_station_name,row.polling_station_address].filter(Boolean).join(', ') || '—', 19);
