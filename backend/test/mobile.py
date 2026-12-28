@@ -48,8 +48,9 @@ try:
                 endpoint = route.request.url.split("/api/v1/client/")[-1]
                 part = {"part_no": 2, "polling_station_name": "Fixture", "total_voters": 1}
                 data = {}
-                if endpoint == "directory/meta":
+                if endpoint == "directory/meta?cache=sealed-v1":
                     data = {"client_id":"fixture", "survey_enabled":True, "client_name":"Fixture", "parts":[part], "voters":1,
+                            "cache":{"revision":"fixture-import","key":base64.b64encode(bytes(range(32))).decode()},
                             "expires_at":"2099-01-01", "version":1, "banner":width!=375}
                 elif endpoint == "media/banner":
                     route.fulfill(content_type="image/png",body=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="))
@@ -72,7 +73,7 @@ try:
                 assert pending_pages, "Directory request did not reach the controlled route"
                 return pending_pages.pop()
             def release_page():
-                data = {"items":[{"id":"0123456789abcdef01234567","part_no":2,"sr_no":12,"name_en":"Fixture","relation_name_en":"Relative fixture"}],"next":None}
+                data = {"items":[{"id":"0123456789abcdef01234567","part_no":2,"sr_no":12,"name_en":"Fixture","relation_name_en":"Relative fixture","section":"Shanti Colony","house_no":"18A"}],"next":None}
                 take_page().fulfill(status=200,content_type="application/json",body=json.dumps(data))
             page.route("**/api/v1/client/**",directory)
             page.goto(f"http://127.0.0.1:{port}/#access={fixture_link}")
@@ -117,7 +118,7 @@ try:
             page.locator("#filter-toggle").click()
             assert page.locator("#filter-panel").is_visible()
             page.locator("#filter-toggle").click()
-            for term in ("relative", "fixture relative", "Relative Fixture"):
+            for term in ("relative", "fixture relative", "Relative Fixture", "colony 18A", "fixture shanti"):
                 page.locator("#query").fill(term)
                 expect(page.locator(".voter-card")).to_have_count(1)
             page.locator("#query").fill("fixture missing")
@@ -160,6 +161,22 @@ try:
             page.locator("#detail-slip").click()
             assert "Relative fixture" in page.locator("#slip-preview .relative-row").inner_text()
             assert page.locator("#slip-dialog").evaluate("e => e.offsetWidth === innerWidth && Math.abs(e.offsetHeight - innerHeight) <= 1")
+            with page.expect_download() as png:
+                page.locator("#slip-download").click()
+            with open(png.value.path(), "rb") as output:
+                assert output.read(8) == bytes.fromhex("89504e470d0a1a0a")
+            page.locator("#slip-dialog [data-close]").click()
+            expect(page.locator("#dashboard-banner")).to_be_visible()
+            if width == 375:
+                page.locator("#logout").click()
+                expect(page.locator("#gate")).to_be_visible()
+                assert page.evaluate("readPack().then(pack => pack === null)")
+                assert page.evaluate("withStore('readonly', s => s.get('meta')).then(m => m.sealed && m.locked)")
+                page.locator("#key").fill("0042")
+                page.get_by_role("button",name="Sign in /").click()
+                expect(page.locator("#gate")).to_be_hidden()
+                expect(page.locator("#dash-total")).to_have_text("1")
+                assert not pending_pages, "A verified warm login downloaded voter rows"
             assert not errors,errors
             page.close()
         browser.close()

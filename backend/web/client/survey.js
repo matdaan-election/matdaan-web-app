@@ -51,9 +51,11 @@ function voterSurvey(id, clientId, cachedFields) {
     if(support){
       const group=section(options,'Support status / समर्थन स्थिति');
       const tiles=document.createElement('div');tiles.className='survey-tiles';
+      tiles.classList.add('support-options');
       for(const value of support.options){
         const label=document.createElement('label');
         const radio=document.createElement('input');
+        label.dataset.support = value.toLowerCase();
         radio.name=support.name;radio.type='radio';radio.value=value;
         radio.checked=draft?.answers[support.name]===value;
         label.append(radio,actionIcon({Supporter:'thumbs-up',Neutral:'square-minus',Opposed:'thumbs-down'}[value]),document.createTextNode(value));

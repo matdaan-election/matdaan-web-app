@@ -32,38 +32,102 @@ async function withStore(mode, work) {
     });
   } finally { database.close(); }
 }
-async function readPack() {
-  const database = await db();
-  const saved = await new Promise((resolve, reject) => {
-    const tx = database.transaction('pack', 'readonly');
-    const meta = {};
-    const chunks = [];
-    tx.objectStore('pack').openCursor().onsuccess = event => {
-      const cursor = event.target.result;
-      if (!cursor) return;
-      if (cursor.key === 'meta') Object.assign(meta, cursor.value);
-      else if (String(cursor.key).startsWith('chunk-')) chunks.push(cursor.value);
-      cursor.continue();
-    };
-    tx.oncomplete = () => resolve(meta.client_id ? {...meta, records: chunks.flat()} : null);
-    tx.onerror = () => reject(tx.error);
-  });
-  database.close();
-  return saved;
+async function directoryMeta(signal) {
+  const meta = await api('/directory/meta?cache=sealed-v1', undefined, signal);
+  const {cache, ...publicMeta} = meta;
+  if (cache) {
+    publicMeta.revision = cache.revision;
+    const bytes = Uint8Array.from(atob(cache.key), c => c.charCodeAt(0));
+    publicMeta.unlockKey = await crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  }
+  return publicMeta;
 }
-async function savePack(meta, rows) {
-  const database = await db();
-  await new Promise((resolve, reject) => {
-    const tx = database.transaction('pack', 'readwrite');
-    const store = tx.objectStore('pack');
+
+async function readPack(unlockKey) {
+  const meta = await withStore('readonly', store => store.get('meta'));
+  if (!meta || (meta.locked && !unlockKey)) return null;
+  const dbKey = unlockKey || (meta.sealed && await withStore('readonly', store => store.get('unlock')));
+  if (meta.sealed && !dbKey) return null;
+  // Read only the row chunks. Metadata and the active key live outside this range.
+  const chunks = await withStore('readonly', store => store.getAll(IDBKeyRange.bound('chunk-', 'chunk-\uffff')));
+  const records = [];
+  for (const chunk of chunks) {
+    const rows = meta.sealed ? JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt(
+      {name:'AES-GCM', iv:chunk.iv}, dbKey, chunk.bytes))) : chunk;
+    records.push(...rows);
+  }
+  return {...meta, records};
+}
+
+async function savePack(meta, rows, signal) {
+  const {unlockKey, voters, ...rest} = meta;
+  const chunks = [];
+  for (let i = 0; i < rows.length; i += 2000) {
+    signal.throwIfAborted();
+    const batch = rows.slice(i, i + 2000);
+    if (!unlockKey) { chunks.push(batch); continue; }
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const bytes = await crypto.subtle.encrypt({name:'AES-GCM', iv}, unlockKey, new TextEncoder().encode(JSON.stringify(batch)));
+    chunks.push({iv, bytes});
+  }
+  signal.throwIfAborted();
+  await withStore('readwrite', store => {
+    signal.throwIfAborted();
     store.clear();
-    const {voters, ...rest} = meta;
-    store.put({...rest, total: voters, savedAt: new Date().toISOString()}, 'meta');
-    for (let index = 0; index < rows.length; index += 2000) store.put(rows.slice(index, index + 2000), 'chunk-' + index / 2000);
-    tx.oncomplete = resolve;
-    tx.onerror = () => reject(tx.error);
+    store.put({...rest, sealed: Boolean(unlockKey), total:voters, rowCount:rows.length, savedAt:new Date().toISOString()}, 'meta');
+    if (unlockKey) store.put(unlockKey, 'unlock');
+    chunks.forEach((chunk, i) => store.put(chunk, 'chunk-' + String(i).padStart(6,'0')));
   });
-  database.close();
+}
+
+// A signed-out device may retain ciphertext. Discard its usable key and survey drafts.
+async function lockPack() {
+  const database = await db();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = database.transaction(['pack','surveyDrafts'], 'readwrite');
+      const store = tx.objectStore('pack');
+      tx.objectStore('surveyDrafts').clear();
+      store.delete('unlock');
+      const request = store.get('meta');
+      request.onsuccess = () => {
+        if (request.result?.sealed) store.put({...request.result, locked:true}, 'meta');
+        else store.clear();
+      };
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally { database.close(); }
+  pack = null;
+  records = [];
+}
+
+async function openVerifiedDirectory(meta, generation) {
+  const {unlockKey, ...fresh} = meta;
+  const saved = await withStore('readonly', store => store.get('meta')).catch(() => null);
+  if (generation !== sessionGeneration) return;
+  if (saved?.sealed && unlockKey && saved.revision === fresh.revision &&
+      String(saved.client_id) === String(fresh.client_id) && saved.rowCount === fresh.voters) {
+    activity('Opening saved directory / सहेजी गई सूची खुल रही है…');
+    const cached = await readPack(unlockKey).catch(() => null);
+    if (generation !== sessionGeneration) return;
+    if (cached && cached.records.length === fresh.voters) {
+      const {records:rows, ...previous} = cached;
+      const updated = {...previous, ...fresh, locked:false};
+      if (!fresh.banner) delete updated.bannerUrl;
+      else if (!updated.bannerUrl || fresh.banner_version !== previous.banner_version) updated.bannerUrl = await fetchBanner(fresh);
+      if (generation !== sessionGeneration) return;
+      await withStore('readwrite', store => { store.put(updated,'meta'); store.put(unlockKey,'unlock'); });
+      if (generation !== sessionGeneration) return;
+      directoryPending = false;
+      showDirectory({...updated, records:rows});
+      activity();
+      return;
+    }
+  }
+  if (saved && String(saved.client_id) !== String(meta.client_id)) await clearPack();
+  else if (saved && saved.revision !== fresh.revision) await withStore('readwrite', store => store.clear());
+  if (generation === sessionGeneration) await syncDirectory(meta, true);
 }
 async function clearPack() {
   const database = await db();
@@ -238,7 +302,7 @@ function syncDirectory(meta, preview = false) {
   $('refresh-data').disabled = true;
   activity('Opening your directory / सूची खुल रही है…');
   async function download() {
-    meta ??= await api('/directory/meta', undefined, signal);
+    meta ??= await directoryMeta(signal);
     signal.throwIfAborted();
     if (preview) {
       directoryPending = true;
@@ -262,7 +326,7 @@ function syncDirectory(meta, preview = false) {
     meta.bannerUrl = await banner;
     signal.throwIfAborted();
     let stored = true;
-    try { await savePack(meta, rows); } catch { stored = false; }
+    try { await savePack(meta, rows, signal); } catch { stored = false; }
     signal.throwIfAborted();
     directoryPending = false;
     showDirectory({...meta, records:rows, total:meta.voters, offlineSaved:stored});
@@ -302,8 +366,8 @@ function buildSearch(input) {
   return row => {
     const voter = norm([row.name_hi, row.name_en].join(' '));
     const relative = norm([row.relation_name_hi, row.relation_name_en].join(' '));
-    if (words.every(word => relative.includes(word))) return true;
-    if (voter.includes(words[0]) && words.every(word => voter.includes(word) || relative.includes(word))) return true;
+    const address = norm([row.house_no,row.section,row.colony,row.village,row.ward,row.prabhag,row.gat].join(' '));
+    if (words.every(word => voter.includes(word) || relative.includes(word) || address.includes(word))) return true;
     return [row.epic_no, row.house_no, row.sr_no, row.relation_type].some(value => norm(value).includes(query));
   };
 }
@@ -609,103 +673,61 @@ function openSlip(row) {
   $('slip-preview').replaceChildren(slipHtml(row));
   $('slip-dialog').showModal();
 }
-function slipBlob() {
-  return new Promise((resolve, reject) => {
-    const row = activeRow;
-    if (!row) return reject(new Error('no row'));
-    const width = 720;
-    const font = '"Noto Sans Devanagari", system-ui, sans-serif';
-    const lines = [
-      ['क्र. सं.', '#' + row.sr_no],
-      ['EPIC', row.epic_no || ''],
-      ['नाम', [row.name_hi, row.name_en].filter(Boolean).join(' / ')],
-      [row.relation_type || 'संबंधी', [row.relation_name_hi, row.relation_name_en].filter(Boolean).join(' / ')],
-      ['आयु / लिंग', [row.age ? row.age + ' yrs' : '', genderLabel(row)].filter(Boolean).join(' / ')],
-      ['मकान सं.', row.house_no || ''],
-      ['अनुभाग', row.section || '']
-    ].filter(([, value]) => value);
-    const station = 'मतदान केंद्र: ' + [row.polling_station_name, row.polling_station_address].filter(Boolean).join(', ');
-    const footer = slipFooter();
-    const measure = document.createElement('canvas').getContext('2d');
-    measure.font = '13px ' + font;
-    const stationLines = wrapLines(measure, station, width - 88);
-    const bodyHeight = lines.length * 36;
-    const stationHeight = Math.max(72, stationLines.length * 20 + 28);
-    const height = 168 + bodyHeight + 16 + stationHeight + 24 + 52;
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, width, height);
-    const gradient = ctx.createLinearGradient(0, 0, width, 0);
-    gradient.addColorStop(0, '#f7e7d1');
-    gradient.addColorStop(1, '#efd6c2');
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, width, 72);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '700 26px ' + font;
-    ctx.fillStyle = '#573927';
-    ctx.fillText('आपका मत, आपका अधिकार', 24, 46);
-    ctx.fillStyle = '#704b37';
-    ctx.fillRect(0, 72, width, 42);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '700 16px ' + font;
-    ctx.textAlign = 'center';
-    ctx.fillText('मतदाता सूचना पर्ची | VOTER INFORMATION SLIP', width / 2, 100);
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#f1f5f9';
-    ctx.fillRect(0, 114, width, 44);
-    ctx.fillStyle = '#0f172a';
-    ctx.font = '600 14px ' + font;
-    ctx.fillText('विधानसभा: ' + constituencyLine(pack || {}), 20, 142);
-    ctx.textAlign = 'right';
-    ctx.fillText('भाग सं.: ' + (row.part_no || '—'), width - 20, 142);
-    ctx.textAlign = 'left';
-    let y = 196;
-    for (const [label, value] of lines) {
-      if (label === (row.relation_type || 'संबंधी')) {
-        ctx.fillStyle = '#fff0d7';
-        ctx.fillRect(12,y-23,width-24,32);
-      }
-      ctx.fillStyle = '#64748b';
-      ctx.font = '600 14px ' + font;
-      ctx.fillText(label, 24, y);
-      ctx.fillStyle = '#0f172a';
-      ctx.font = '700 15px ' + font;
-      ctx.fillText(String(value).slice(0, 48), 180, y);
-      y += 36;
+async function slipBlob() {
+  const row = activeRow;
+  if (!row) throw new Error('No voter selected');
+  await document.fonts.ready;
+  const canvas = document.createElement('canvas');
+  canvas.width = 720;
+  const ctx = canvas.getContext('2d');
+  const inset = 32;
+  const font = '"Noto Sans Devanagari", system-ui, sans-serif';
+  const items = [];
+  let y = 50;
+  function add(text, size, weight = 400) {
+    if (!text) return;
+    const style = weight + ' ' + size + 'px ' + font;
+    ctx.font = style;
+    let line = '';
+    function emit() {
+      items.push({line, style, y});
+      y += Math.ceil(size * 1.6);
+      line = '';
     }
-    const boxY = y + 8;
-    ctx.strokeStyle = '#c9ac81';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(20, boxY, width - 40, stationHeight);
-    ctx.fillStyle = '#0f172a';
-    ctx.font = '13px ' + font;
-    stationLines.forEach((line, index) => ctx.fillText(line, 36, boxY + 28 + index * 20));
-    const footY = boxY + stationHeight + 16;
-    ctx.fillStyle = '#704b37';
-    ctx.fillRect(0, footY, width, 52);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '700 15px ' + font;
-    ctx.textAlign = 'center';
-    ctx.fillText(footer, width / 2, footY + 32);
-    canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('blob')), 'image/png');
-  });
-}
-function wrapLines(ctx, text, maxWidth) {
-  const words = String(text || '').split(/\s+/).filter(Boolean);
-  const lines = [];
-  let line = '';
-  for (const word of words) {
-    const trial = line ? line + ' ' + word : word;
-    if (ctx.measureText(trial).width > maxWidth && line) {
-      lines.push(line);
-      line = word;
-    } else line = trial;
+    for (const word of String(text).split(/\s+/u)) {
+      const trial = line ? line + ' ' + word : word;
+      if (line && ctx.measureText(trial).width > canvas.width - 2 * inset) emit();
+      if (line) line += ' ';
+      for (const char of word) {
+        if (line && ctx.measureText(line + char).width > canvas.width - 2 * inset) emit();
+        line += char;
+      }
+    }
+    if (line) emit();
   }
-  if (line) lines.push(line);
-  return lines.length ? lines : [''];
+  add('मतदाता पर्ची / Voter slip', 25, 600);
+  add(constituencyLine(pack || {}), 18);
+  const divider = y - 12;
+  y += 20;
+  add([row.name_hi,row.name_en].filter(Boolean).join(' / '), 25, 600);
+  const relative = relationLine(row);
+  if (relative) add(relative, 19);
+  if (row.epic_no) add('EPIC   ' + row.epic_no, 19);
+  add('भाग / Part ' + (row.part_no ?? '—') + '    ·    क्रम / Serial ' + (row.sr_no ?? '—'), 19);
+  add([row.house_no,row.section].filter(Boolean).join(' · '), 18);
+  y += 14;
+  add('मतदान केंद्र / Polling station', 18, 600);
+  add([row.polling_station_name,row.polling_station_address].filter(Boolean).join(', ') || '—', 19);
+  if (pack?.helpline) add('Helpline   ' + pack.helpline, 17);
+  if (pack?.slip_footer) add(pack.slip_footer, 16);
+  canvas.height = y + 16;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#aaa';
+  ctx.fillRect(inset, divider, canvas.width - 2 * inset, 1);
+  ctx.fillStyle = '#202623';
+  for (const item of items) { ctx.font = item.style; ctx.fillText(item.line, inset, item.y); }
+  return new Promise((resolve,reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('PNG unavailable')), 'image/png'));
 }
 async function downloadSlip() {
   const blob = await slipBlob();
@@ -767,7 +789,16 @@ $('refresh-data').onclick = async () => {
     activity('Connect to the internet to refresh your directory.', undefined, undefined, true);
     return;
   }
-  try { await syncDirectory(undefined, !pack?.client_id); } catch { /* The activity panel offers a retry. */ }
+  if (syncFlight) return;
+  const generation = sessionGeneration;
+  $('refresh-data').disabled = true;
+  activity('Checking for directory updates…');
+  try { await openVerifiedDirectory(await directoryMeta(), generation); }
+  catch {
+    if (generation === sessionGeneration) activity('Directory could not be refreshed. Check your connection and try again.', undefined, undefined, true);
+  } finally {
+    if (generation === sessionGeneration) $('refresh-data').disabled = false;
+  }
 };
 for (const dialog of document.querySelectorAll('.portal-dialog')) {
   dialog.addEventListener('click', event => {
@@ -807,16 +838,22 @@ $('slip-whatsapp').onclick = async () => {
 $('logout').onclick = async () => {
   cancelDirectory();
   $('logout').disabled = true;
+  events?.close();
+  try { localStorage.setItem('matdaan-signed-out', '1'); } catch {}
   activity('Signing out / लॉगआउट…');
   try { await api('/auth/logout', {}); } catch { /* local cleanup still runs */ }
   events?.close();
   onlineSession = false;
-  await clearPack();
+  await lockPack();
+  activeRow = null;
+  $('results').replaceChildren();
+  $('detail-body').replaceChildren();
+  $('slip-preview').replaceChildren();
   $('gate').reset();
   $('enter').disabled = false;
   $('logout').disabled = false;
   activity();
-  showGate('Signed out. The saved directory was removed from this device.');
+  showGate('Signed out. Sign in to open your directory.');
 };
 $('offline-entry').onclick = () => { if (usable(pack)) showDirectory({...pack, records}); };
 $('gate').onsubmit = async event => {
@@ -833,17 +870,14 @@ $('gate').onsubmit = async event => {
   try {
     await api('/auth/login', {key: $('key').value.trim(), ...(accessLink ? {access:accessLink} : {})});
     accessLink = null;
+    try { localStorage.removeItem('matdaan-signed-out'); } catch {}
     onlineSession = true;
     watchSession();
     $('gate-progress').textContent = 'Opening dashboard / डैशबोर्ड खुल रहा है…';
     try {
-      const meta = await api('/directory/meta');
+      const meta = await directoryMeta();
       if (generation !== sessionGeneration) return;
-      // Discard other accounts’ cached records and drafts before showing this directory.
-      const cached = await withStore('readonly', store => store.get('meta')).catch(() => null);
-      if (cached && String(cached.client_id) !== String(meta.client_id)) await clearPack();
-      if (generation !== sessionGeneration) return;
-      await syncDirectory(meta, true);
+      await openVerifiedDirectory(meta, generation);
     } catch {
       if (generation !== sessionGeneration) return;
       if ($('app').hidden) {
@@ -883,45 +917,45 @@ const invalidLink = accessValues.length > 0 && !accessLink;
 const linkHelp = 'This private link is incomplete. Copy the private link again from your administrator.';
 if (incoming.search || incoming.hash) history.replaceState(null, '', location.pathname);
 network();
+window.addEventListener('storage', event => {
+  if (event.key === 'matdaan-signed-out' && event.newValue === '1') {
+    events?.close();
+    cancelDirectory();
+    location.reload();
+  }
+});
+let signedOut = false;
+try { signedOut = localStorage.getItem('matdaan-signed-out') === '1'; } catch {}
 const startupGeneration = sessionGeneration;
 if (!invalidLink && !accessLink) {
   $('gate-progress').textContent = 'Opening workspace / पोर्टल खुल रहा है…';
   $('gate-progress').hidden = false;
 }
-(invalidLink || accessLink ? Promise.resolve(null) : readPack().catch(() => null)).then(async saved => {
-  if (startupGeneration !== sessionGeneration) return;
-  if (invalidLink || accessLink) { showGate(invalidLink ? linkHelp : ''); return; }
-  if (usable(saved)) { pack = saved; records = saved.records; showDirectory(saved); }
+async function restoreSession() {
+  if (invalidLink || accessLink || signedOut) {
+    showGate(invalidLink ? linkHelp : '');
+    return;
+  }
   try {
     await api('/session');
     if (startupGeneration !== sessionGeneration) return;
     onlineSession = true;
     watchSession();
-    if (!usable(saved) || !saved.records) await syncDirectory(undefined, true);
-    else {
-      const meta = await api('/directory/meta');
-      if (startupGeneration !== sessionGeneration) return;
-      if (String(meta.client_id) !== String(saved.client_id) || meta.version !== saved.version || meta.expires_at !== saved.expires_at) await syncDirectory(meta, true);
-      else {
-        const bannerChanged = Boolean(meta.banner) !== Boolean(saved.bannerUrl) ||
-          (meta.banner && meta.banner_version !== saved.banner_version);
-        const keys = ['client_name', 'campaign_title', 'helpline', 'slogan', 'adv_banner_caption', 'survey_enabled', 'survey_fields'];
-        if (bannerChanged || keys.some(key => JSON.stringify(meta[key]) !== JSON.stringify(saved[key]))) {
-          const {records: cachedRows, ...updated} = saved;
-          for (const key of keys) updated[key] = meta[key];
-          if (bannerChanged) updated.bannerUrl = await fetchBanner(meta);
-          updated.banner = meta.banner;
-          updated.banner_version = meta.banner_version;
-          await withStore('readwrite', store => store.put(updated, 'meta'));
-          showDirectory({...updated, records:cachedRows});
-        }
-      }
+    await openVerifiedDirectory(await directoryMeta(), startupGeneration);
+  } catch (error) {
+    if (startupGeneration !== sessionGeneration) return;
+    if ([401, 403].includes(error.status)) {
+      await lockPack().catch(() => {});
+      showGate();
+      return;
     }
-  } catch {
-    if (startupGeneration === sessionGeneration && !usable(saved) && $('app').hidden) showGate();
+    // An unlocked, unexpired pack remains usable when the network is unavailable.
+    const saved = await readPack().catch(() => null);
+    if (startupGeneration !== sessionGeneration) return;
+    if (usable(saved)) showDirectory(saved);
+    else if ($('app').hidden) showGate('Connect to open your directory.');
   }
-}).catch(() => {
-  if (startupGeneration === sessionGeneration) showGate();
-}).finally(() => {
+}
+restoreSession().finally(() => {
   if (startupGeneration === sessionGeneration) $('gate-progress').hidden = true;
 });
