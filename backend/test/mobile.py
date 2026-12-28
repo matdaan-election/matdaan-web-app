@@ -44,13 +44,14 @@ try:
             page.unroute("**/api/v1/client/auth/login")
             survey = {"fields":[{"name":"reported_shifted","type":"checkbox","label":"Reported shifted"},{"name":"support_status","type":"select","label":"Support status","options":["Supporter","Neutral","Opposed"]},{"name":"notes","type":"textarea","label":"Notes"}],"history":[]}
             pending_pages = []
+            revision = "fixture-import"
             def directory(route):
                 endpoint = route.request.url.split("/api/v1/client/")[-1]
                 part = {"part_no": 2, "polling_station_name": "Fixture", "total_voters": 1}
                 data = {}
                 if endpoint == "directory/meta?cache=sealed-v1":
                     data = {"client_id":"fixture", "survey_enabled":True, "client_name":"Fixture", "parts":[part], "voters":1,
-                            "cache":{"revision":"fixture-import","key":base64.b64encode(bytes(range(32))).decode()},
+                            "cache":{"revision":revision,"key":base64.b64encode(bytes(range(32))).decode()},
                             "expires_at":"2099-01-01", "version":1, "banner":width!=375}
                 elif endpoint == "media/banner":
                     route.fulfill(content_type="image/png",body=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="))
@@ -176,7 +177,15 @@ try:
                 page.get_by_role("button",name="Sign in /").click()
                 expect(page.locator("#gate")).to_be_hidden()
                 expect(page.locator("#dash-total")).to_have_text("1")
+                page.locator("#workspace-nav [data-go=search]").click()
+                expect(page.locator(".voter-card")).to_have_count(1)
+                expect(page.locator("#directory-activity")).to_be_hidden()
                 assert not pending_pages, "A verified warm login downloaded voter rows"
+                revision = "replacement-with-the-same-count"
+                with page.expect_request(lambda r:"/directory?limit=2000" in r.url):
+                    page.locator("#refresh-data").click()
+                release_page()
+                expect(page.locator("#directory-activity")).to_be_hidden()
             assert not errors,errors
             page.close()
         browser.close()
