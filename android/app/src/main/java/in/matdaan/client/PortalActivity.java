@@ -1,117 +1,221 @@
 package in.matdaan.client;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.print.PrintManager;
 import android.text.InputType;
+import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
-import android.widget.EditText;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import android.webkit.*;
+import android.widget.*;
+import java.io.*;
+import java.util.regex.*;
+import org.json.JSONObject;
 
-/** Use the system browser's session, offline storage, downloads and Android shares. */
+/** The activity owns the portal window. Only the client origin receives the Android message port. */
 public final class PortalActivity extends Activity {
-    private static final String PORTAL = "https://matdaan-electoral-api.onrender.com/";
-    private static final Pattern INVITE = Pattern.compile(Pattern.quote(PORTAL)
-            + "#access=([A-Za-z0-9_-]{43})(?=$|\\s|%20|Key:)");
-    private static final int INK = Color.rgb(31, 61, 52);
-    private EditText link;
-
-    @Override public void onCreate(Bundle state) {
-        super.onCreate(state);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setBackgroundColor(Color.rgb(249, 248, 241));
-        LinearLayout form = new LinearLayout(this);
-        form.setGravity(Gravity.CENTER_VERTICAL);
-        form.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(24);
-        form.setPadding(pad, pad, pad, pad);
-        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-            return insets;
-        });
-        scroll.addView(form);
-        ImageView mark = new ImageView(this);
-        mark.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
-        form.addView(mark, dp(48), dp(48));
-        form.addView(text("Matdaan / मतदान", 26));
-        form.addView(text("Open your voter directory / मतदाता सूची खोलें", 16));
-        Button open = button("Open Matdaan / पोर्टल खोलें");
-        open.setOnClickListener(v -> launch(PORTAL));
-        form.addView(open);
-        TextView hint = text("First time here? Paste the private link from your administrator, then enter your key in the portal.", 14);
-        hint.setPadding(0, dp(24), 0, dp(8));
-        form.addView(hint);
-        link = new EditText(this);
-        link.setSingleLine();
-        link.setSaveEnabled(false);
-        link.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI
-                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        link.setHint("Private link / निजी लिंक");
-        form.addView(link);
-        Button activate = button("Use private link / लिंक खोलें");
-        activate.setOnClickListener(v -> openInvite());
-        form.addView(activate);
-        setContentView(scroll);
-        if (Intent.ACTION_SEND.equals(getIntent().getAction())) {
-            String shared = getIntent().getStringExtra(Intent.EXTRA_TEXT);
-            if (shared != null) {
-                Matcher match = INVITE.matcher(shared);
-                if (match.find()) link.setText(PORTAL + "#access=" + match.group(1));
-                else link.setError("Share a private Matdaan client link");
-            }
-        }
-    }
-
-    private void openInvite() {
-        Matcher match = INVITE.matcher(link.getText().toString().trim());
-        if (!match.find()) {
-            link.setError("Enter the private Matdaan link provided by your administrator");
-            return;
-        }
-        launch(PORTAL + "#access=" + match.group(1));
-    }
-
-    private void launch(String address) {
-        Intent browser = new Intent(Intent.ACTION_VIEW, Uri.parse(address));
-        Bundle extras = new Bundle();
-        extras.putBinder("android.support.customtabs.extra.SESSION", null);
-        browser.putExtras(extras);
-        browser.putExtra("android.support.customtabs.extra.TOOLBAR_COLOR", INK);
-        try {
-            startActivity(browser);
-            link.setText("");
-        } catch (ActivityNotFoundException missingBrowser) {
-            link.setError("Install or enable a web browser to open the portal.");
-        }
-    }
+    private static final String HOME = "https://matdaan-electoral-api.onrender.com/";
+    private static final Uri ORIGIN = Uri.parse(HOME);
+    private static final Pattern INVITE = Pattern.compile(Pattern.quote(HOME) + "#access=([A-Za-z0-9_-]{43})(?=$|\\s|%20|Key:)");
+    private static final int SAVE = 20;
+    private WebView portal;
+    private ProgressBar progress;
+    private LinearLayout recovery;
+    private WebMessagePort channel;
+    private String integration;
+    private byte[] pendingFile;
+    private String entry = HOME;
 
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
 
-    private TextView text(String value, int size) {
-        TextView view = new TextView(this);
-        view.setText(value);
-        view.setTextSize(size);
-        view.setTextColor(INK);
-        view.setPadding(0, dp(8), 0, dp(8));
-        return view;
+    @Override public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.rgb(248,248,241));
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        getWindow().setStatusBarColor(Color.rgb(248,248,241));
+        LinearLayout bar = new LinearLayout(this);
+        bar.setPadding(dp(16), 0, dp(4), 0);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("Matdaan  /  मतदान");
+        title.setTextSize(16);
+        title.setTextColor(Color.rgb(31,61,52));
+        bar.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        Button menu = new Button(this,null,android.R.attr.borderlessButtonStyle);
+        menu.setText("⋮");
+        menu.setContentDescription("Matdaan options");
+        menu.setOnClickListener(v -> {
+            PopupMenu options = new PopupMenu(this,menu);
+            options.getMenu().add("Open private client link").setOnMenuItemClickListener(item -> { askInvite(); return true; });
+            options.getMenu().add("Reload portal").setOnMenuItemClickListener(item -> { portal.reload(); return true; });
+            options.show();
+        });
+        bar.addView(menu,dp(48),dp(48));
+        root.addView(bar);
+        progress = new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        root.addView(progress,-1,dp(2));
+        recovery = new LinearLayout(this);
+        recovery.setOrientation(LinearLayout.VERTICAL);
+        recovery.setGravity(Gravity.CENTER);
+        TextView notice = new TextView(this);
+        notice.setText("Matdaan could not connect. Check your connection and retry.");
+        notice.setPadding(dp(24),dp(16),dp(24),dp(16));
+        recovery.addView(notice);
+        Button retry = new Button(this);
+        retry.setText("Try again / फिर प्रयास करें");
+        retry.setOnClickListener(v -> portal.loadUrl(entry));
+        recovery.addView(retry);
+        root.addView(recovery,-1,-1);
+        recovery.setVisibility(View.GONE);
+        portal = new WebView(this);
+        root.addView(portal,new LinearLayout.LayoutParams(-1,0,1));
+        setContentView(root);
+        WebSettings settings = portal.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(portal,false);
+        try (InputStream stream = getAssets().open("portal.js");
+             BufferedReader reader = new BufferedReader(new InputStreamReader(stream,"UTF-8"))) {
+            StringBuilder source = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) source.append(line).append('\n');
+            integration = source.toString();
+        } catch (IOException missing) { throw new IllegalStateException(missing); }
+        portal.setWebChromeClient(new WebChromeClient() {
+            @Override public void onProgressChanged(WebView view,int value) {
+                progress.setProgress(value);
+                progress.setVisibility(value < 100 ? View.VISIBLE : View.INVISIBLE);
+            }
+        });
+        portal.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (clientPage(uri) && request.isForMainFrame()) return false;
+                if (request.isForMainFrame() && "https".equals(uri.getScheme()) && "wa.me".equals(uri.getHost())) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW,uri)); }
+                    catch (ActivityNotFoundException e) { toast("No app can open WhatsApp links."); }
+                }
+                return true;
+            }
+            @Override public void onPageStarted(WebView view,String url,android.graphics.Bitmap icon) {
+                closePort();
+                portal.setVisibility(View.VISIBLE);
+                recovery.setVisibility(View.GONE);
+            }
+            @Override public void onReceivedError(WebView view,WebResourceRequest request,WebResourceError error) {
+                if (request.isForMainFrame()) showRecovery();
+            }
+            @Override public void onReceivedHttpError(WebView view,WebResourceRequest request,WebResourceResponse response) {
+                if (request.isForMainFrame() && response.getStatusCode() >= 400) showRecovery();
+            }
+            @Override public void onPageFinished(WebView view,String url) {
+                if (!clientPage(Uri.parse(url)) || recovery.getVisibility()==View.VISIBLE) return;
+                closePort();
+                WebMessagePort[] ports = view.createWebMessageChannel();
+                channel = ports[0];
+                channel.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+                    @Override public void onMessage(WebMessagePort port,WebMessage message) {
+                        if (port == channel && clientPage(Uri.parse(view.getUrl()))) handleAction(message.getData());
+                    }
+                });
+                view.evaluateJavascript(integration, ignored -> {
+                    if (channel == ports[0]) view.postWebMessage(new WebMessage("matdaan-native",new WebMessagePort[]{ports[1]}),ORIGIN);
+                });
+            }
+        });
+        String shared = getIntent().getStringExtra(Intent.EXTRA_TEXT);
+        if (shared != null) {
+            Matcher match = INVITE.matcher(shared);
+            if (match.find()) entry = HOME + "#access=" + match.group(1);
+        }
+        portal.loadUrl(entry);
     }
 
-    private Button button(String value) {
-        Button button = new Button(this);
-        button.setAllCaps(false);
-        button.setText(value);
-        return button;
+    private boolean clientPage(Uri uri) {
+        return "https".equals(uri.getScheme()) && ORIGIN.getAuthority().equals(uri.getAuthority()) && "/".equals(uri.getPath());
     }
+    private void showRecovery() {
+        portal.setVisibility(View.GONE);
+        recovery.setVisibility(View.VISIBLE);
+    }
+    private void toast(String text) { Toast.makeText(this,text,Toast.LENGTH_LONG).show(); }
+    private void askInvite() {
+        EditText field = new EditText(this);
+        field.setSingleLine();
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        field.setHint("Paste your private Matdaan link");
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Private client link")
+                .setView(field).setNegativeButton("Cancel",null).setPositiveButton("Open",null).create();
+        dialog.show();
+        dialog.getButton(-1).setOnClickListener(v -> {
+            Matcher match = INVITE.matcher(field.getText().toString().trim());
+            if (!match.find()) { field.setError("Paste the complete link from your administrator."); return; }
+            entry = HOME + "#access=" + match.group(1);
+            dialog.dismiss();
+            portal.loadUrl(entry);
+        });
+    }
+    private void handleAction(String raw) {
+        if (raw == null || raw.length()>8_000_000) return;
+        try {
+            JSONObject data = new JSONObject(raw);
+            String action = data.getString("action");
+            if ("invite".equals(action)) { askInvite(); return; }
+            if ("print".equals(action)) {
+                PrintManager printer = (PrintManager)getSystemService(Context.PRINT_SERVICE);
+                printer.print("Matdaan voter slip",portal.createPrintDocumentAdapter("Matdaan slip"),null);
+                return;
+            }
+            if ("share".equals(action)) {
+                String text = data.getString("text");
+                if (text.length()<=5000) startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND)
+                        .setType("text/plain").putExtra(Intent.EXTRA_TEXT,text),"Share voter slip"));
+                return;
+            }
+            boolean png = "png".equals(action);
+            if ((!png && !"csv".equals(action)) || pendingFile!=null) return;
+            pendingFile = Base64.decode(data.getString("data"),Base64.DEFAULT);
+            Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(png ? "image/png" : "text/csv")
+                    .putExtra(Intent.EXTRA_TITLE,png ? "Matdaan-slip.png" : "Matdaan-part-summary.csv");
+            startActivityForResult(save,SAVE);
+        } catch (Exception e) { pendingFile=null; toast("This action could not be completed."); }
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data) {
+        super.onActivityResult(request,result,data);
+        if (request != SAVE) return;
+        byte[] bytes = pendingFile;
+        pendingFile=null;
+        if (result!=RESULT_OK || data==null || data.getData()==null) return;
+        if (bytes==null) { toast("Please download the file again."); return; }
+        try (OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")) {
+            if (out==null) throw new IOException();
+            out.write(bytes);
+            toast("Saved / सहेजा गया");
+        } catch (IOException e) { toast("Could not save the file. Please try again."); }
+    }
+    @Override public void onBackPressed() {
+        portal.evaluateJavascript("(function(){const d=document.querySelector('dialog[open]');if(d){d.close();return true}const h=document.querySelector('[data-go=home]');if(h && !document.getElementById('app').hidden && document.getElementById('view-home').hidden){h.click();return true}return false})()",value -> {
+            if (!"true".equals(value)) super.onBackPressed();
+        });
+    }
+    private void closePort() { if (channel!=null) { channel.close(); channel=null; } }
+    @Override protected void onDestroy() { closePort(); portal.destroy(); super.onDestroy(); }
 }

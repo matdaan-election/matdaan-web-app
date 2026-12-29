@@ -1,3 +1,4 @@
+import {indexExistingVoters} from './directory-search.js';
 import mongoose from 'mongoose';
 import {bootstrap} from './bootstrap.js';
 import {connect} from './connection.js';
@@ -20,6 +21,7 @@ try {
   }
   stage='server_listen';
   const server=app.listen(Number(process.env.PORT??3000),'0.0.0.0');
+  indexExistingVoters().catch(() => console.error('Voter search indexing paused. It will resume on restart.'));
   const stop=()=>{server.close(async()=>{await mongoose.disconnect();});};
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }catch(err){

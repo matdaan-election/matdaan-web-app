@@ -1,3 +1,4 @@
+import {voterWords} from './directory-search.js';
 import express from 'express';
 import {isDeepStrictEqual} from 'node:util';
 import mongoose from 'mongoose';
@@ -37,6 +38,7 @@ async function stageRows(job,iter){
     // Older imports may contain cached search strings. The directory searches the source fields.
     for(const field of ['name_hi_normalized','name_en_normalized','relation_name_hi_normalized','relation_name_en_normalized','house_no_normalized'])delete row[field];
     for(const extra of ['constituency','state','lok_sabha','polling_station_name','polling_station_address'])delete row[extra];
+    row.search_words=voterWords(row);
     rows.push(row);if(rows.length===1000)await flush();
   }
   if(rows.length)await flush();

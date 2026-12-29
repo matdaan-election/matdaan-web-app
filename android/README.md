@@ -1,7 +1,7 @@
 # Matdaan for Android
 
-A native launcher for the hosted Matdaan client. It opens the client in an Android Custom Tab with a compatible browser, with a browser tab as fallback. The portal handles the subscription, directory, surveys and slip downloads. The launcher requests no device permissions.
+Matdaan opens the hosted client inside its own activity. On first use, tap **Use private link**, paste the administrator’s invitation, and enter the four-digit key. Sharing the invitation to Matdaan as plain text also works. The app has its own session and offline storage. The overflow menu can reopen a private link or retry the portal. Android Back closes a dialog, returns to Dashboard, then exits.
 
-Open **Matdaan** after installing. On first use, paste the private client link or share it to Matdaan as text, choose **Use private link**, then enter the four-digit key in the portal. On later visits choose **Open Matdaan**. Use the same default browser to reuse its saved directory. The initial sign-in and download require connectivity.
+Slip PNGs and report CSVs use the Android file picker. Printing opens the system print dialog. An explicit share action can open the Android chooser or WhatsApp.
 
-Open this directory in Android Studio with Android SDK 35, JDK 17+ and Gradle 8.9. Run the app configuration or run `gradle :app:assembleDebug`. The preview uses application ID `in.matdaan.client.preview`. To distribute a production release, build the release variant with the owner's signing key using Android Studio's Generate Signed Bundle or APK action.
+Open this directory in Android Studio with Android SDK 35, JDK 17+ and Gradle 8.9. The release ID is `in.matdaan.client` (minimum Android 7). Build future releases with the owner's Matdaan signing key, increase the version code, and replace `backend/web/downloads/Matdaan.apk`. The production portal serves that file at `/downloads/Matdaan.apk`. Keep the signing key and its password in private owner storage.

@@ -70,7 +70,7 @@
       <section class="search-panel card">
         <div class="search-tools"><div class="search-bar">
           <i class="fa-regular fa-address-book" aria-hidden="true"></i>
-          <input id="query" type="search" autocomplete="off" aria-label="Search voters / मतदाता खोजें" placeholder="Name, address or EPIC / नाम, पता" aria-describedby="search-tip">
+          <input id="query" maxlength="180" type="search" autocomplete="off" aria-label="Search voters / मतदाता खोजें" placeholder="Name, address or EPIC / नाम, पता" aria-describedby="search-tip">
         </div>
         <button id="filter-toggle" type="button" aria-expanded="false" aria-controls="filter-panel"><i class="fa-regular fa-rectangle-list" aria-hidden="true"></i> Filters / फ़िल्टर <span id="filter-count"></span></button></div>
         <div id="filter-panel" hidden><div class="filter-grid">
@@ -96,7 +96,7 @@
             </select>
           </label>
         </div>
-        <button id="reset-filters" class="link-btn" type="button">फ़िल्टर रीसेट / Reset</button></div>
+        <span id="filter-status" role="status"></span><button id="reset-filters" class="link-btn" type="button">फ़िल्टर रीसेट / Reset</button></div>
         <p class="search-tip" id="search-tip">Search by voter, relative, house number or locality. You can combine names and address words.</p>
         <div class="search-panel__foot">
           <p id="result-count">कुल परिणाम: 0 मतदाता</p>
@@ -116,7 +116,7 @@
     <p id="status" role="status"></p>
   </main>
 
-  <dialog id="settings-dialog" class="portal-dialog"><div class="dialog-head"><h2>Quick settings / सेटिंग्स</h2><button type="button" data-close aria-label="Close"><i class="fa-regular fa-circle-xmark" aria-hidden="true"></i></button></div><div class="dialog-body settings-body"><label>Navigation language / नेविगेशन भाषा<select id="nav-language"><option value="en">English</option><option value="hi">हिन्दी</option></select></label><label>Appearance / थीम<select id="appearance"><option value="system">System / सिस्टम</option><option value="light">Light / हल्का</option><option value="dark">Dark / गहरा</option></select></label><button type="button" id="settings-sync">Refresh directory / सूची अपडेट करें</button></div></dialog>
+  <dialog id="settings-dialog" class="portal-dialog"><div class="dialog-head"><h2>Quick settings / सेटिंग्स</h2><button type="button" data-close aria-label="Close"><i class="fa-regular fa-circle-xmark" aria-hidden="true"></i></button></div><div class="dialog-body settings-body"><label>Navigation language / नेविगेशन भाषा<select id="nav-language"><option value="en">English</option><option value="hi">हिन्दी</option></select></label><label>Appearance / थीम<select id="appearance"><option value="system">System / सिस्टम</option><option value="light">Light / हल्का</option><option value="dark">Dark / गहरा</option></select></label><button type="button" id="settings-sync">Refresh directory / सूची अपडेट करें</button><button type="button" id="save-offline">Save voters for offline use / ऑफ़लाइन सूची सहेजें</button></div></dialog>
   <dialog id="detail-dialog" class="portal-dialog detail-dialog">
     <div class="dialog-head">
       <div>
