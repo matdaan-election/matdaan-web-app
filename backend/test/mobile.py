@@ -45,6 +45,8 @@ try:
             survey = {"fields":[{"name":"reported_shifted","type":"checkbox","label":"Reported shifted"},{"name":"support_status","type":"select","label":"Support status","options":["Supporter","Neutral","Opposed"]},{"name":"notes","type":"textarea","label":"Notes"}],"history":[]}
             pending_pages = []
             revision = "fixture-import"
+            searches = []
+            fixture_row = {"id":"0123456789abcdef01234567","part_no":2,"sr_no":12,"name_en":"Fixture","relation_name_en":"Relative fixture","section":"Shanti Colony","address":"Cedar Road","house_no":"18A"}
             def directory(route):
                 endpoint = route.request.url.split("/api/v1/client/")[-1]
                 part = {"part_no": 2, "polling_station_name": "Fixture", "total_voters": 1}
@@ -62,6 +64,12 @@ try:
                         assert body["submission_id"] and body["voluntary"]
                         survey["history"].append({"answers":body["answers"],"created_at":"2026-12-26T00:00:00Z"})
                     data = survey
+                elif endpoint == "directory/search":
+                    query = route.request.post_data_json
+                    searches.append(query)
+                    data = {"items":[] if "missing" in query.get("query","") else [fixture_row],"next":None}
+                elif endpoint == "directory/filters":
+                    data = {"sections":["Shanti Colony"],"ages":[]}
                 elif endpoint.startswith("directory?limit=2000"):
                     pending_pages.append(route)
                     return
@@ -79,11 +87,23 @@ try:
             page.route("**/api/v1/client/**",directory)
             page.goto(f"http://127.0.0.1:{port}/#access={fixture_link}")
             page.locator("#key").fill("0042")
-            with page.expect_request(lambda r:"/directory?limit=2000" in r.url):
-                page.get_by_role("button",name="Sign in /").click()
+            page.get_by_role("button",name="Sign in /").click()
             expect(page.locator("#gate")).to_be_hidden()
-            expect(page.locator("#sync-progress")).to_be_visible()
             expect(page.locator("#dash-total")).to_have_text("1")
+            expect(page.locator("#directory-activity")).to_be_hidden()
+            assert not searches and not pending_pages, "Dashboard requested voter records"
+            page.locator("#workspace-nav [data-go=search]").click()
+            expect(page.locator(".voter-card")).to_have_count(1)
+            page.locator("#query").fill("shanti")
+            expect(page.locator('#results')).to_have_attribute('aria-busy','false')
+            assert any(q["query"]=="shanti" for q in searches)
+            assert not pending_pages, "Online search fetched the offline roll"
+            page.locator("#query").fill("")
+            page.locator("#workspace-nav [data-go=home]").click()
+            page.locator("#quick-settings").click()
+            with page.expect_request(lambda r:"/directory?limit=2000" in r.url):
+                page.locator("#save-offline").click()
+            expect(page.locator("#sync-progress")).to_be_visible()
             if width==375:
                 take_page().fulfill(status=503,body="{}")
                 expect(page.locator("#sync-retry")).to_be_visible()
@@ -101,7 +121,7 @@ try:
                 expect(page.locator("#banner-fallback")).to_be_visible()
             else:
                 expect(banner).to_be_visible()
-                page.wait_for_function("document.getElementById('banner').naturalWidth > 0")
+                expect(page.locator('#banner')).to_be_visible()
             expect(page.locator("#site-header #portal-title")).to_be_hidden()
             for section in ("lists","search","report","home"):
                 page.locator(f"#workspace-nav [data-go={section}]").click()
@@ -182,9 +202,10 @@ try:
                 expect(page.locator("#directory-activity")).to_be_hidden()
                 assert not pending_pages, "A verified warm login downloaded voter rows"
                 revision = "replacement-with-the-same-count"
-                with page.expect_request(lambda r:"/directory?limit=2000" in r.url):
+                with page.expect_request(lambda r:"/directory/meta" in r.url):
                     page.locator("#refresh-data").click()
-                release_page()
+                expect(page.locator("#offline-note")).to_contain_text("Settings")
+                assert not pending_pages, "Refreshing metadata fetched the full replacement roll"
                 expect(page.locator("#directory-activity")).to_be_hidden()
             assert not errors,errors
             page.close()

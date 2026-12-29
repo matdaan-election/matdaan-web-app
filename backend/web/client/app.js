@@ -122,28 +122,27 @@ async function openVerifiedDirectory(meta, generation) {
   const {unlockKey, ...fresh} = meta;
   const saved = await withStore('readonly', store => store.get('meta')).catch(() => null);
   if (generation !== sessionGeneration) return;
-  if (saved?.sealed && unlockKey && saved.revision === fresh.revision &&
-      String(saved.client_id) === String(fresh.client_id) && saved.rowCount === fresh.voters) {
-    activity('Opening saved directory / सहेजी गई सूची खुल रही है…');
-    const cached = await readPack(unlockKey).catch(() => null);
-    if (generation !== sessionGeneration) return;
-    if (cached && cached.records.length === fresh.voters) {
-      const {records:rows, ...previous} = cached;
-      const updated = {...previous, ...fresh, locked:false};
-      if (!fresh.banner) delete updated.bannerUrl;
-      else if (!updated.bannerUrl || fresh.banner_version !== previous.banner_version) updated.bannerUrl = await fetchBanner(fresh);
-      if (generation !== sessionGeneration) return;
-      await withStore('readwrite', store => { store.put(updated,'meta'); store.put(unlockKey,'unlock'); });
-      if (generation !== sessionGeneration) return;
-      directoryPending = false;
-      showDirectory({...updated, records:rows});
-      activity();
-      return;
-    }
+  const reusable = saved?.sealed && unlockKey && saved.revision === fresh.revision &&
+    String(saved.client_id) === String(fresh.client_id) && saved.rowCount === fresh.voters;
+  if (saved && String(saved.client_id) !== String(fresh.client_id)) await clearPack();
+  else if (saved && !reusable) await withStore('readwrite', store => store.clear());
+  if (generation !== sessionGeneration) return;
+  if (reusable) {
+    await withStore('readwrite', store => {
+      store.put({...saved,...fresh,locked:false},'meta');
+      store.put(unlockKey,'unlock');
+    });
   }
-  if (saved && String(saved.client_id) !== String(meta.client_id)) await clearPack();
-  else if (saved && saved.revision !== fresh.revision) await withStore('readwrite', store => store.clear());
-  if (generation === sessionGeneration) await syncDirectory(meta, true);
+  if (generation !== sessionGeneration) return;
+  directoryPending = false;
+  const live = {...fresh, remote:true, offlineSaved:Boolean(reusable), records:[]};
+  if (reusable && fresh.banner && fresh.banner_version === saved.banner_version) live.bannerUrl=saved.bannerUrl;
+  showDirectory(live);
+  activity();
+  if (fresh.banner && !live.bannerUrl) fetchBanner(fresh).then(url => {
+    if (pack===live && url) { live.bannerUrl=url; setBanner(live); }
+  }).catch(()=>{});
+
 }
 async function clearPack() {
   const database = await db();
@@ -250,7 +249,7 @@ function fillAgeFilter() {
 function showDirectory(saved) {
   pack = saved;
   const nextRows = saved.records || [];
-  if (directoryPending) stopSearchWorker();
+  if (directoryPending || saved.remote) stopSearchWorker();
   else if (records !== nextRows || !searchWorker) startSearchWorker(nextRows);
   records = nextRows;
   document.body.classList.add('portal-active');
@@ -311,7 +310,7 @@ function cancelDirectory() {
   activity();
 }
 
-function syncDirectory(meta, preview = false) {
+function syncDirectory(meta) {
   if (syncFlight) return syncFlight.promise;
   const controller = new AbortController();
   const signal = controller.signal;
@@ -320,14 +319,8 @@ function syncDirectory(meta, preview = false) {
   async function download() {
     meta ??= await directoryMeta(signal);
     signal.throwIfAborted();
-    if (preview) {
-      directoryPending = true;
-      showDirectory({...meta, records: []});
-    }
-    const banner = fetchBanner(meta, signal).then(url => {
-      if (preview && !signal.aborted && url) setBanner({...meta, bannerUrl:url});
-      return url;
-    }).catch(() => null);
+    if (!meta.unlockKey) throw new Error('Offline storage needs a verified key');
+    const banner = fetchBanner(meta, signal).catch(() => null);
     const rows = [];
     let after = null;
     do {
@@ -339,6 +332,9 @@ function syncDirectory(meta, preview = false) {
       after = page.next;
     } while (after);
     activity('Preparing your directory for offline use…', rows.length, meta.voters);
+    const latest = await directoryMeta(signal);
+    if (latest.revision !== meta.revision || latest.client_id !== meta.client_id || rows.length !== meta.voters)
+      throw new Error('Directory changed while saving');
     meta.bannerUrl = await banner;
     signal.throwIfAborted();
     let stored = true;
@@ -396,8 +392,10 @@ function activeFilters() {
     sort: $('filter-sort').value
   };
 }
+let onlineSearch, nextOffset=null;
 let searchWorker, searchTimer, searchRevision=0;
 function stopSearchWorker() {
+  onlineSearch?.abort();
   clearTimeout(searchTimer);
   searchRevision++;
   searchWorker?.terminate();
@@ -445,6 +443,40 @@ async function fallbackSearch(request) {
     (a,b)=>(records[a].sr_no??0)-(records[b].sr_no??0));
   if(request.revision===searchRevision)displayMatches(result);
 }
+async function onlinePage(request, append=false) {
+  onlineSearch?.abort();
+  const controller = new AbortController();
+  onlineSearch = controller;
+  $('more').disabled=true;
+  try {
+    const page = await api('/directory/search',{...request.filters, query:request.query,
+      offset:append ? nextOffset : 0},controller.signal);
+    if (controller.signal.aborted || request.revision!==searchRevision || !pack?.remote) return;
+    if (!append) { records=[]; $('results').replaceChildren(); }
+    const cards=document.createDocumentFragment();
+    for (const row of page.items) cards.append(voterCard(row));
+    records.push(...page.items);
+    $('results').append(cards);
+    nextOffset=page.next;
+    $('more').hidden=nextOffset===null;
+    $('result-count').textContent=records.length.toLocaleString('en-IN')+' shown / दिखाए गए';
+    $('search-feedback').hidden=records.length>0;
+    $('search-feedback').textContent='No matching voters. Try another name, relative or address.';
+  } catch (error) {
+    if (controller.signal.aborted || request.revision!==searchRevision) return;
+    $('search-feedback').hidden=false;
+    $('search-feedback').textContent=error.status===401 ? 'Your session has expired. Sign in again.' :
+      'Search could not finish. Check your connection or narrow your search to one polling part.';
+    $('more').hidden=false;
+    if (!append) nextOffset=0;
+  } finally {
+    if (onlineSearch===controller) {
+      $('more').disabled=false;
+      $('results').setAttribute('aria-busy','false');
+      $('search-feedback').classList.remove('loading-line');
+    }
+  }
+}
 function runSearch(delay=0) {
   clearTimeout(searchTimer);
   if (directoryPending) {
@@ -456,6 +488,15 @@ function runSearch(delay=0) {
     return;
   }
   $('search-feedback').hidden = true;
+  if (pack?.remote) {
+    onlineSearch?.abort();
+    nextOffset=null;
+    $('results').replaceChildren();
+    records=[];
+    $('more').hidden=true;
+    $('result-count').textContent='';
+    if ($('view-search').hidden) return;
+  }
   const filters=activeFilters();
   const request={revision:++searchRevision,query:$('query').value,filters};
   $('filter-count').textContent=String([filters.part,filters.section,filters.gender,filters.ageGroup,filters.sort!=='sr'].filter(Boolean).length || '');
@@ -464,9 +505,10 @@ function runSearch(delay=0) {
     $('search-feedback').hidden = false;
     $('search-feedback').classList.add('loading-line');
     $('search-feedback').textContent = 'Searching / खोज जारी…';
-    if(searchWorker)searchWorker.postMessage(request);
+    if(pack?.remote)onlinePage(request);
+    else if(searchWorker)searchWorker.postMessage(request);
     else fallbackSearch(request);
-  },delay===80 ? 80 : 0);
+  },delay===80 ? (pack?.remote ? 300 : 80) : 0);
 }
 function displayMatches(indices) {
   $('search-feedback').classList.remove('loading-line');
@@ -618,8 +660,8 @@ function openDetail(row) {
   $('show-record').onclick=()=>showSurvey(false);
   $('show-survey').onclick=()=>showSurvey(true);
   showSurvey(false);
-  const family = familyMembers(row);
-  if (family.length) {
+  function appendFamily(family) {
+    if (!family.length) return;
     const block = document.createElement('div');
     block.className = 'family-block';
     const title = document.createElement('h3');
@@ -647,6 +689,30 @@ function openDetail(row) {
     }
     record.append(block);
   }
+  if (pack?.remote && row.house_no) {
+    const household=document.createElement('button');
+    household.className='secondary';
+    household.textContent='View others in this house / इसी मकान के अन्य मतदाता';
+    let offset=0;
+    const generation=sessionGeneration;
+    household.onclick=async()=>{
+      household.disabled=true;
+      try {
+        const page=await api('/directory/search',{part:String(row.part_no),house:row.house_no,offset});
+        if (generation!==sessionGeneration || !record.isConnected) return;
+        const others=page.items.filter(member=>member.id!==row.id);
+        appendFamily(others);
+        offset=page.next;
+        if (offset===null) {
+          household.textContent=record.querySelector('.family-block') ? 'Household shown' : 'No other voters in this house';
+          return;
+        }
+        household.textContent='Show more members';
+      } catch { household.textContent='Retry household lookup'; }
+      household.disabled=false;
+    };
+    record.append(household);
+  } else appendFamily(familyMembers(row));
   $('detail-slip').onclick = () => { $('detail-dialog').close(); openSlip(row); };
   $('detail-dialog').showModal();
 }
@@ -770,14 +836,37 @@ function whatsappNumber() {
   const digits = String($('slip-phone').value || '').replace(/\D/g, '');
   return digits.length === 10 ? '91' + digits : '';
 }
+async function loadFilterOptions() {
+  const current=pack, part=$('filter-part').value;
+  try {
+    const options=await api('/directory/filters',{part});
+    if (pack!==current || $('filter-part').value!==part) return;
+    for (const [id,values] of [['filter-section',options.sections],['filter-age',options.ages]]) {
+      const select=$(id), previous=select.value;
+      select.replaceChildren(select.options[0],...values.map(value=>new Option(value,value)));
+      select.value=values.includes(previous) ? previous : '';
+    }
+    $('filter-status').textContent='';
+  } catch {
+    if (pack===current) $('filter-status').textContent='Could not load section and age choices. Reopen Filters to retry.';
+  }
+}
 $('filter-toggle').onclick = () => {
   const panel = $('filter-panel');
+  if (panel.hidden && pack?.remote) loadFilterOptions();
   panel.hidden = !panel.hidden;
   $('filter-toggle').setAttribute('aria-expanded', String(!panel.hidden));
 };
 $('query').addEventListener('input', event => {if(!event.isComposing)runSearch(80);});
 $('query').addEventListener('compositionend', () => runSearch(80));
-$('filter-part').onchange = runSearch;
+$('filter-part').onchange = () => {
+  if (pack?.remote) {
+    $('filter-section').value='';
+    $('filter-age').value='';
+    loadFilterOptions();
+  }
+  runSearch();
+};
 $('filter-section').onchange = runSearch;
 $('filter-age').onchange = runSearch;
 $('filter-sort').onchange = runSearch;
@@ -799,9 +888,20 @@ $('reset-filters').onclick = () => {
   for (const button of $('gender-toggle').querySelectorAll('button')) button.classList.toggle('active', !button.dataset.gender);
   runSearch();
 };
-$('more').onclick = reveal;
-$('sync-retry').onclick = () => $('refresh-data').click();
+$('more').onclick = () => {
+  if (!pack?.remote) return reveal();
+  if (nextOffset===null) return;
+  onlinePage({revision:searchRevision,query:$('query').value,filters:activeFilters()},nextOffset>0);
+};
+let retryOffline=false;
+$('save-offline').onclick = async () => {
+  $('settings-dialog').close();
+  retryOffline=true;
+  try { await syncDirectory(); } catch { /* activity offers retry */ }
+};
+$('sync-retry').onclick = () => $(retryOffline ? 'save-offline' : 'refresh-data').click();
 $('refresh-data').onclick = async () => {
+  retryOffline=false;
   if (!navigator.onLine) {
     activity('Connect to the internet to refresh your directory.', undefined, undefined, true);
     return;
@@ -915,10 +1015,17 @@ $('gate').onsubmit = async event => {
 function network() {
   $('net').textContent = navigator.onLine ? 'Online' : 'Offline';
   $('net').className = navigator.onLine ? 'net-pill' : 'net-pill offline';
-  if (pack) $('offline-note').textContent = directoryPending ? '' : pack.offlineSaved === false ? 'Available for this session.' : navigator.onLine ? 'डेटा इस डिवाइस पर सहेजा गया है · offline उपलब्ध' : 'ऑफ़लाइन मोड · सहेजी गई सूची';
+  if (pack?.remote) $('offline-note').textContent = pack.offlineSaved ? 'Online search · offline copy saved' : 'Online search · save an offline copy in Settings';
+  else if (pack) $('offline-note').textContent = directoryPending ? '' : pack.offlineSaved === false ? 'Available for this session.' : navigator.onLine ? 'डेटा इस डिवाइस पर सहेजा गया है · offline उपलब्ध' : 'ऑफ़लाइन मोड · सहेजी गई सूची';
 }
 window.addEventListener('online', network);
-window.addEventListener('offline', network);
+window.addEventListener('offline', async () => {
+  network();
+  const current=pack;
+  if (!current?.remote || !current.offlineSaved) return;
+  const saved=await readPack().catch(()=>null);
+  if (pack===current && !navigator.onLine && usable(saved) && saved.revision===current.revision) showDirectory(saved);
+});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 // Pasting a private link into an already-open portal can be a hash-only navigation.
 window.addEventListener('hashchange', () => {

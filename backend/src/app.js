@@ -1,3 +1,4 @@
+import {directorySearch,directoryFilters} from './directory-search.js';
 import {createHmac} from 'node:crypto';
 import {assignedFields} from './survey-fields.js';
 import {surveyRoutes} from './surveys.js';
@@ -49,6 +50,9 @@ export function buildApp({adminOrigin,clientOrigin}){
     const file = fileURLToPath(new URL('../node_modules/@fortawesome/fontawesome-free/'+asset,import.meta.url));
     app.get('/assets/fa/'+asset, (_req,res)=>res.sendFile(file));
   }
+  app.get('/downloads/Matdaan.apk',(_req,res)=>{
+    res.type('application/vnd.android.package-archive').download(fileURLToPath(new URL('../web/downloads/Matdaan.apk',import.meta.url)),'Matdaan.apk');
+  });
   app.get('/health/live',(_req,res)=>res.json({live:true}));
   app.get('/health/ready',async(_req,res)=>{
     if(mongoose.connection.readyState!==1)return res.status(503).json({ready:false});
@@ -152,6 +156,8 @@ export function buildApp({adminOrigin,clientOrigin}){
           parts:parts.map(part=>({workbook_summary:part.workbook_summary && Object.fromEntries(Object.entries(part.workbook_summary).filter(([,value])=>typeof value==='number')),part_no:part.part_no,polling_station_name:part.polling_station_name||'',polling_station_address:part.polling_station_address||'',total_voters:part.total_voters||0}))
         });
       });
+      router.post('/directory/filters',directoryFilters);
+      router.post('/directory/search',directorySearch);
       router.get('/directory',async(req,res)=>{
         const {after,limit}=z.strictObject({limit:z.coerce.number().int().min(1).max(2000).default(500),after:z.string().regex(/^[a-f0-9]{24}$/).optional()}).parse(req.query);
         const parts=await Part.find(partFilter(req.account)).select('part_no polling_station_name polling_station_address active_import_id').lean();
