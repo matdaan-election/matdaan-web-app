@@ -32,6 +32,7 @@ public final class PortalActivity extends Activity {
     private String integration;
     private byte[] pendingFile;
     private String entry = HOME;
+    private int recoveryAttempts;
 
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
 
@@ -76,7 +77,7 @@ public final class PortalActivity extends Activity {
         recovery.addView(notice);
         Button retry = new Button(this);
         retry.setText("Try again / फिर प्रयास करें");
-        retry.setOnClickListener(v -> portal.loadUrl(entry));
+        retry.setOnClickListener(v -> { recoveryAttempts=0; portal.loadUrl(entry); });
         recovery.addView(retry);
         root.addView(recovery,-1,-1);
         recovery.setVisibility(View.GONE);
@@ -126,6 +127,10 @@ public final class PortalActivity extends Activity {
             }
             @Override public void onPageFinished(WebView view,String url) {
                 if (!clientPage(Uri.parse(url)) || recovery.getVisibility()==View.VISIBLE) return;
+                view.evaluateJavascript("Boolean(document.getElementById('gate') || document.getElementById('app'))",present -> {
+                    if (!"true".equals(present)) showRecovery();
+                    else recoveryAttempts=0;
+                });
                 closePort();
                 WebMessagePort[] ports = view.createWebMessageChannel();
                 channel = ports[0];
@@ -147,7 +152,14 @@ public final class PortalActivity extends Activity {
     }
     private void showRecovery() {
         portal.setVisibility(View.GONE);
+        if (recovery.getVisibility()==View.VISIBLE) return;
         recovery.setVisibility(View.VISIBLE);
+        if (recoveryAttempts<3) {
+            int delay=3000 << recoveryAttempts++;
+            recovery.postDelayed(()->{
+                if (!isFinishing() && !isDestroyed() && recovery.getVisibility()==View.VISIBLE) portal.loadUrl(HOME);
+            },delay);
+        }
     }
     private void toast(String text) { Toast.makeText(this,text,Toast.LENGTH_LONG).show(); }
     private void handleAction(String raw) {
