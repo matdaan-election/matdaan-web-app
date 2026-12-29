@@ -1,6 +1,6 @@
 # Matdaan for Android
 
-Matdaan opens the hosted client inside its own activity. On first use, tap **Use private link**, paste the administrator’s invitation, and enter the four-digit key. Sharing the invitation to Matdaan as plain text also works. The app has its own session and offline storage. The overflow menu can reopen a private link or retry the portal. Android Back closes a dialog, returns to Dashboard, then exits.
+Matdaan opens the hosted client inside its own activity. Enter the subscription code from the administrator. The app saves its offline copy while online search remains available. Android Back closes a dialog, returns to Dashboard, then exits.
 
 Slip PNGs and report CSVs use the Android file picker. Printing opens the system print dialog. An explicit share action can open the Android chooser or WhatsApp.
 
