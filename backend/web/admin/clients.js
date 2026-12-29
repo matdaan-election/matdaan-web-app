@@ -73,7 +73,6 @@ function card(client) {
     button('Clone', 'secondary', () => openEditor('clone', client)),
     button('Delete', 'ghost', () => removeClient(client))
   );
-  if (client.access_url) actions.append(button('Copy private link', 'secondary', () => navigator.clipboard.writeText(client.access_url)));
   if (client.subscription_key) actions.append(button('Copy key', 'secondary', () => navigator.clipboard.writeText(client.subscription_key)));
   article.append(actions);
   return article;
@@ -170,7 +169,7 @@ async function uploadBanner(clientId, file) {
 
 $('add-client').onclick = () => openEditor('add');
 $('cancel-client').onclick = () => { editor.hidden = true; note(''); };
-for (const [control, source] of [['copy-result', 'result-link'], ['copy-key', 'result-key']]) {
+for (const [control, source] of [['copy-key', 'result-key']]) {
   $(control).onclick = async () => {
     try { await navigator.clipboard.writeText($(source).textContent); }
     catch { alert('Select and copy the value above.'); }
@@ -179,7 +178,7 @@ for (const [control, source] of [['copy-result', 'result-link'], ['copy-key', 'r
 $('regen-key').onclick = () => {
   editor.dataset.rotate = 'yes';
   $('client-key').value = '';
-  note('Save to issue a new four-digit key.');
+  note('Save to issue a new subscription code.');
 };
 $('banner-file').onchange = () => {
   const file = $('banner-file').files[0];
@@ -226,13 +225,12 @@ $('client-form').onsubmit = async e => {
     if (result.key) {
       $('client-result').hidden = false;
       $('result-key').textContent = result.key;
-      $('result-link').textContent = result.access_url;
     }
     editor.hidden = true;
     note('');
     await loadClients();
   } catch (error) {
-    note(error.payload?.error === 'key_pool_full' ? 'All 10,000 four-digit keys are assigned.' : 'Request failed. Check the form and try again.');
+    note('Request failed. Check the form and try again.');
   } finally {
     save.disabled = false;
   }

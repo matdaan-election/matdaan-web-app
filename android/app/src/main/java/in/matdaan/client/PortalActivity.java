@@ -60,7 +60,6 @@ public final class PortalActivity extends Activity {
         menu.setContentDescription("Matdaan options");
         menu.setOnClickListener(v -> {
             PopupMenu options = new PopupMenu(this,menu);
-            options.getMenu().add("Open private client link").setOnMenuItemClickListener(item -> { askInvite(); return true; });
             options.getMenu().add("Reload portal").setOnMenuItemClickListener(item -> { portal.reload(); return true; });
             options.show();
         });
@@ -140,11 +139,6 @@ public final class PortalActivity extends Activity {
                 });
             }
         });
-        String shared = getIntent().getStringExtra(Intent.EXTRA_TEXT);
-        if (shared != null) {
-            Matcher match = INVITE.matcher(shared);
-            if (match.find()) entry = HOME + "#access=" + match.group(1);
-        }
         portal.loadUrl(entry);
     }
 
@@ -156,28 +150,11 @@ public final class PortalActivity extends Activity {
         recovery.setVisibility(View.VISIBLE);
     }
     private void toast(String text) { Toast.makeText(this,text,Toast.LENGTH_LONG).show(); }
-    private void askInvite() {
-        EditText field = new EditText(this);
-        field.setSingleLine();
-        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        field.setHint("Paste your private Matdaan link");
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Private client link")
-                .setView(field).setNegativeButton("Cancel",null).setPositiveButton("Open",null).create();
-        dialog.show();
-        dialog.getButton(-1).setOnClickListener(v -> {
-            Matcher match = INVITE.matcher(field.getText().toString().trim());
-            if (!match.find()) { field.setError("Paste the complete link from your administrator."); return; }
-            entry = HOME + "#access=" + match.group(1);
-            dialog.dismiss();
-            portal.loadUrl(entry);
-        });
-    }
     private void handleAction(String raw) {
         if (raw == null || raw.length()>8_000_000) return;
         try {
             JSONObject data = new JSONObject(raw);
             String action = data.getString("action");
-            if ("invite".equals(action)) { askInvite(); return; }
             if ("print".equals(action)) {
                 PrintManager printer = (PrintManager)getSystemService(Context.PRINT_SERVICE);
                 printer.print("Matdaan voter slip",portal.createPrintDocumentAdapter("Matdaan slip"),null);
@@ -187,6 +164,22 @@ public final class PortalActivity extends Activity {
                 String text = data.getString("text");
                 if (text.length()<=5000) startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND)
                         .setType("text/plain").putExtra(Intent.EXTRA_TEXT,text),"Share voter slip"));
+                return;
+            }
+            if ("sharePng".equals(action)) {
+                File dir=new File(getCacheDir(),"slips");
+                dir.mkdirs();
+                File[] old=dir.listFiles();
+                if(old!=null) for(File f:old) if(f.lastModified()<System.currentTimeMillis()-86400000L) f.delete();
+                File file=new File(dir,java.util.UUID.randomUUID()+".png");
+                try(FileOutputStream out=new FileOutputStream(file)) {
+                    out.write(Base64.decode(data.getString("data"),Base64.DEFAULT));
+                }
+                Uri uri=new Uri.Builder().scheme("content").authority(getPackageName()+".slips").appendPath(file.getName()).build();
+                Intent share=new Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM,uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                share.setClipData(android.content.ClipData.newRawUri("Voter slip",uri));
+                startActivity(Intent.createChooser(share,"Share slip image"));
                 return;
             }
             boolean png = "png".equals(action);
@@ -218,4 +211,28 @@ public final class PortalActivity extends Activity {
     }
     private void closePort() { if (channel!=null) { channel.close(); channel=null; } }
     @Override protected void onDestroy() { closePort(); portal.destroy(); super.onDestroy(); }
+    public static final class Slips extends android.content.ContentProvider {
+        public boolean onCreate(){return true;}
+        private File file(Uri uri){
+            String name=uri.getLastPathSegment();
+            if(name==null || !name.matches("[a-f0-9-]{36}\\.png") || uri.getPathSegments().size()!=1) throw new IllegalArgumentException();
+            return new File(new File(getContext().getCacheDir(),"slips"),name);
+        }
+        public android.os.ParcelFileDescriptor openFile(Uri uri,String mode) throws FileNotFoundException {
+            if(!"r".equals(mode)) throw new FileNotFoundException();
+            return android.os.ParcelFileDescriptor.open(file(uri),android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+        }
+        public String getType(Uri uri){return "image/png";}
+        public android.database.Cursor query(Uri uri,String[] cols,String selection,String[] args,String sort){
+            File f=file(uri);
+            if(cols==null) cols=new String[]{"_display_name","_size"};
+            android.database.MatrixCursor c=new android.database.MatrixCursor(cols);
+            android.database.MatrixCursor.RowBuilder row=c.newRow();
+            for(String col:cols) row.add("_display_name".equals(col)?"Matdaan-slip.png":"_size".equals(col)?f.length():null);
+            return c;
+        }
+        public Uri insert(Uri u,android.content.ContentValues v){throw new UnsupportedOperationException();}
+        public int update(Uri u,android.content.ContentValues v,String s,String[] a){throw new UnsupportedOperationException();}
+        public int delete(Uri u,String s,String[] a){throw new UnsupportedOperationException();}
+    }
 }
