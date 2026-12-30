@@ -31,7 +31,7 @@ public final class PortalActivity extends Activity {
     private WebMessagePort channel;
     private String integration;
     private byte[] pendingFile;
-    private String entry = HOME;
+    private static final String ENTRY = HOME + "mobile-shell/index.html";
     private int recoveryAttempts;
 
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
@@ -77,7 +77,7 @@ public final class PortalActivity extends Activity {
         recovery.addView(notice);
         Button retry = new Button(this);
         retry.setText("Try again / फिर प्रयास करें");
-        retry.setOnClickListener(v -> { recoveryAttempts=0; portal.loadUrl(entry); });
+        retry.setOnClickListener(v -> { recoveryAttempts=0; portal.loadUrl(ENTRY); });
         recovery.addView(retry);
         root.addView(recovery,-1,-1);
         recovery.setVisibility(View.GONE);
@@ -105,6 +105,21 @@ public final class PortalActivity extends Activity {
             }
         });
         portal.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request) {
+                Uri uri=request.getUrl();
+                String path=uri.getPath();
+                if (!"https".equals(uri.getScheme()) || !ORIGIN.getAuthority().equals(uri.getAuthority()) ||
+                        path==null || !path.startsWith("/mobile-shell/")) return null;
+                if (!path.matches("/mobile-shell/[a-zA-Z0-9/_.-]+") || path.contains("..")) return new WebResourceResponse("text/plain","UTF-8",null);
+                try {
+                    String mime=path.endsWith(".html")?"text/html":path.endsWith(".js")?"application/javascript":
+                            path.endsWith(".css")?"text/css":path.endsWith(".woff2")?"font/woff2":"application/manifest+json";
+                    java.util.Map<String,String> headers=new java.util.HashMap<>();
+                    headers.put("Cache-Control","no-store");
+                    headers.put("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; frame-src 'none'; base-uri 'none'");
+                    return new WebResourceResponse(mime,path.endsWith(".woff2")?null:"UTF-8",200,"OK",headers,getAssets().open(path.substring(1)));
+                } catch(IOException missing){return new WebResourceResponse("text/plain","UTF-8",404,"Missing asset",null,null);}
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 if (clientPage(uri) && request.isForMainFrame()) return false;
@@ -144,11 +159,11 @@ public final class PortalActivity extends Activity {
                 });
             }
         });
-        portal.loadUrl(entry);
+        portal.loadUrl(ENTRY);
     }
 
     private boolean clientPage(Uri uri) {
-        return "https".equals(uri.getScheme()) && ORIGIN.getAuthority().equals(uri.getAuthority()) && "/".equals(uri.getPath());
+        return "https".equals(uri.getScheme()) && ORIGIN.getAuthority().equals(uri.getAuthority()) && "/mobile-shell/index.html".equals(uri.getPath());
     }
     private void showRecovery() {
         portal.setVisibility(View.GONE);
@@ -157,7 +172,7 @@ public final class PortalActivity extends Activity {
         if (recoveryAttempts<3) {
             int delay=3000 << recoveryAttempts++;
             recovery.postDelayed(()->{
-                if (!isFinishing() && !isDestroyed() && recovery.getVisibility()==View.VISIBLE) portal.loadUrl(HOME);
+                if (!isFinishing() && !isDestroyed() && recovery.getVisibility()==View.VISIBLE) portal.loadUrl(ENTRY);
             },delay);
         }
     }

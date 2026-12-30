@@ -992,7 +992,7 @@ $('gate').onsubmit = async event => {
     }
     $('gate').reset();
   } catch (error) {
-    message(error.status === 401 || error.status === 400 ? 'Check your subscription code or contact your administrator.' : 'Sign-in could not be completed. Try again.');
+    message(error.status === 401 || error.status === 400 ? 'Check your subscription code or contact your administrator.' : 'Matdaan could not reach the sign-in service. Please retry in a moment.');
   } finally {
     button.disabled = false;
     $('gate').removeAttribute('aria-busy');
@@ -1013,7 +1013,7 @@ window.addEventListener('offline', async () => {
   const saved=await readPack().catch(()=>null);
   if (pack===current && !navigator.onLine && usable(saved) && saved.revision===current.revision) showDirectory(saved);
 });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if (!location.pathname.startsWith('/mobile-shell/') && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 if (location.hash || location.search) history.replaceState(null,'',location.pathname);
 network();
 window.addEventListener('storage', event => {
@@ -1036,7 +1036,7 @@ async function restoreSession() {
     return;
   }
   try {
-    await api('/session');
+    await api('/session',undefined,AbortSignal.timeout?.(8000));
     if (startupGeneration !== sessionGeneration) return;
     onlineSession = true;
     watchSession();
@@ -1052,7 +1052,7 @@ async function restoreSession() {
     const saved = await readPack().catch(() => null);
     if (startupGeneration !== sessionGeneration) return;
     if (usable(saved)) showDirectory(saved);
-    else if ($('app').hidden) showGate('Connect to open your directory.');
+    else if ($('app').hidden) showGate('The service is temporarily unavailable. First sign-in needs a connection.');
   }
 }
 restoreSession().finally(() => {

@@ -65,7 +65,7 @@ export function management(clientOrigin){
   router.get('/survey-fields',(_req,res)=>res.json(surveyFields));
   const details={survey_fields:selectedFields.optional(),survey_enabled:z.boolean().optional(),client_name:label,expires_at:z.iso.datetime(),campaign_title:z.string().trim().max(200).optional(),helpline:z.string().trim().max(40).optional()};
   async function buildClient(session,assembly,input){
-    const keys = clientCredentials();
+    const keys = clientCredentials(await Client.distinct('subscription_key',{}, {session}));
     const [doc] = await Client.create([{
       ...ancestry(assembly,'vidhan_sabha_id'), ...keys,
       survey_fields:input.survey_fields,survey_enabled:input.survey_enabled===true,client_name:input.client_name, expires_at:future(input.expires_at),
@@ -172,7 +172,7 @@ export function management(clientOrigin){
       const $set={};
       for(const field of ['client_name','campaign_title','helpline','survey_enabled','survey_fields'])if(input[field]!==undefined)$set[field]=input[field];
       if(input.expires_at)$set.expires_at=new Date(input.expires_at);
-      if(input.rotate_key)Object.assign($set,clientCredentials());
+      if(input.rotate_key)Object.assign($set,clientCredentials(await Client.distinct('subscription_key',{}, {session})));
       if(input.parent){
         const assembly=await Assembly.findOne({_id:input.parent,is_active:true}).session(session);
         if(!assembly)reject();
@@ -204,7 +204,7 @@ export function management(clientOrigin){
     const clientId=id.parse(req.params.id);
     const {action}=z.strictObject({action:z.enum(['rotate','disable','enable'])}).parse(req.body);
     await mutate(req,res,'client.'+action,async session=>{
-      const update=action==='rotate'?clientCredentials():{is_enabled:action==='enable'};
+      const update=action==='rotate'?clientCredentials(await Client.distinct('subscription_key',{}, {session})):{is_enabled:action==='enable'};
       const result=await Client.updateOne({_id:clientId},{$set:update,$inc:{session_version:1}},{session});
       if(!result.matchedCount)reject();
       return {target:clientId,body:action==='rotate'?{key:update.subscription_key}:{updated:true}};

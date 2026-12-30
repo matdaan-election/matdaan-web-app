@@ -8,9 +8,12 @@ try {
   const existing = await Client.find({}, 'subscription_key access_token').lean();
   const pending = existing.filter(row => !keyPattern.test(row.subscription_key));
 
+  if(existing.length>10000) throw new Error('Four-digit capacity exceeded');
+  const used=new Set(existing.map(row=>row.subscription_key));
   for(const row of pending){
     for(;;){
-      const keys = clientCredentials();
+      const keys = clientCredentials(used);
+      used.add(keys.subscription_key);
       try {
         await Client.updateOne({_id:row._id,subscription_key:row.subscription_key},
           {$set:keys,$unset:{access_token:1},$inc:{session_version:1}});

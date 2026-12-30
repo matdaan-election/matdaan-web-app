@@ -31,8 +31,8 @@ try{
   const assembly=await create('vidhan-sabhas',{...names,parent:city.id,ac_number:1,revision_year:2027});
   const part=await create('parts',{parent:assembly.id,part_no:1,polling_station_name:'Test',polling_station_address:'Test'});
   const client=await create('clients',{client_name:'Test',parent:assembly.id,expires_at:new Date(Date.now()+60000).toISOString()});
-  assert.match(client.key,/^[A-F0-9]{20}$/);
-  assert.equal((await req('client/auth/login',{key:'1234'})).status,400);
+  assert.match(client.key,/^[0-9]{4}$/);
+  assert.equal((await req('client/auth/login',{key:'12345'})).status,400);
   const login2=await req('client/auth/login',{key:client.key.toLowerCase()});
   assert.equal(login2.status,200);const cookie=login2.headers.getSetCookie().find(c=>c.startsWith('__Host-matdaan-client=')).split(';')[0];
   assert.equal((await (await req('client/parts',undefined,cookie)).json()).items.length,1);

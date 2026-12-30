@@ -30,7 +30,7 @@ try:
                 received.append(route.request.post_data_json)
                 route.fulfill(status=401, content_type="application/json", body="{}")
             page.route("**/api/v1/client/auth/login", activation)
-            code = "ABCDEF0123456789ABCD"
+            code = "0042"
             page.goto(f"http://127.0.0.1:{port}/")
             page.locator("#key").fill(code)
             with page.expect_response(lambda r: r.url.endswith("/auth/login")):
