@@ -48,6 +48,24 @@ try{
   assert.equal(await Voter.countDocuments({import_id:job.id}),1);
   assert.equal((await stage(csv+'1,duplicate\n')).status,409);
   assert.equal(String((await Part.findById(part.id)).active_import_id),job.id);
+  // Check both wire formats and the cursor against the same published roll.
+  const seed=await Voter.findOne({import_id:job.id}).lean();
+  const extra=Array.from({length:35},(_,i)=>({...seed,_id:new mongoose.Types.ObjectId(),sr_no:i+2}));
+  const hidden={...seed,_id:new mongoose.Types.ObjectId(),import_id:new mongoose.Types.ObjectId()};
+  await Voter.collection.insertMany([...extra,hidden]);
+  const pageUrl=base+'client/directory?limit=32';
+  const getPage=encoding=>fetch(pageUrl,{headers:{origin,cookie,'accept-encoding':encoding}});
+  const compressed=await getPage('gzip');
+  assert.equal(compressed.headers.get('content-encoding'),'gzip');
+  assert.match(compressed.headers.get('vary'),/Accept-Encoding/i);
+  const first=await compressed.json();
+  const plain=await getPage('identity');
+  assert.equal(plain.headers.get('content-encoding'),null);
+  assert.deepEqual(await plain.json(),first);
+  const last=await (await req('client/directory?limit=32&after='+first.next,undefined,cookie)).json();
+  assert.equal(last.next,null);
+  assert.deepEqual([...first.items,...last.items].map(row=>row.id),[seed,...extra].map(row=>String(row._id)));
+  await Voter.deleteMany({_id:{$in:[...extra,hidden].map(row=>row._id)}});
   process.env.ASSISTED_LOOKUP_ENABLED='true';
   const voter=await Voter.findOne({import_id:job.id});
   const surveyPath = 'client/voters/' + voter._id + '/survey?client=' + client.id;
