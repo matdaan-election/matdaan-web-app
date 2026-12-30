@@ -306,10 +306,14 @@ function syncDirectory(meta) {
     let after=null, count=0, index=0, published=false;
     try {
       do {
-        const page=await api('/directory?limit=2000'+(after?'&after='+encodeURIComponent(after):''),undefined,signal);
-        const iv=crypto.getRandomValues(new Uint8Array(12));
-        const bytes=await crypto.subtle.encrypt({name:'AES-GCM',iv},meta.unlockKey,new TextEncoder().encode(JSON.stringify(page.items)));
-        await withStore('readwrite',store=>{signal.throwIfAborted();store.put({iv,bytes},prefix+String(index++).padStart(6,'0'));});
+        const page=await api('/directory?limit=20000'+(after?'&after='+encodeURIComponent(after):''),undefined,signal);
+        for(let offset=0;offset<page.items.length;offset+=2000){
+          signal.throwIfAborted();
+          const rows=page.items.slice(offset,offset+2000);
+          const iv=crypto.getRandomValues(new Uint8Array(12));
+          const bytes=await crypto.subtle.encrypt({name:'AES-GCM',iv},meta.unlockKey,new TextEncoder().encode(JSON.stringify(rows)));
+          await withStore('readwrite',store=>{signal.throwIfAborted();store.put({iv,bytes},prefix+String(index++).padStart(6,'0'));});
+        }
         count+=page.items.length;
         after=page.next;
         activity('Saving offline copy · '+count.toLocaleString('en-IN')+' / '+meta.voters.toLocaleString('en-IN'),count,meta.voters);

@@ -65,7 +65,7 @@ try:
                     data = {"items":[] if "missing" in query.get("query","") else [fixture_row],"next":None}
                 elif endpoint == "directory/filters":
                     data = {"sections":["Shanti Colony"],"ages":[]}
-                elif endpoint.startswith("directory?limit=2000"):
+                elif endpoint.split("&",1)[0] == "directory?limit=20000":
                     pending_pages.append(route)
                     return
                 route.fulfill(status=200,content_type="application/json",body=json.dumps(data))
