@@ -1,4 +1,5 @@
-import {gzip} from 'node:zlib';
+import {gzip,createGzip} from 'node:zlib';
+import {pipeline} from 'node:stream/promises';
 import {promisify} from 'node:util';
 import {assignedDirectory,directorySearch,directoryFilters} from './directory-search.js';
 import {createHmac} from 'node:crypto';
@@ -161,15 +162,40 @@ export function buildApp({adminOrigin,clientOrigin}){
       router.post('/directory/filters',directoryFilters);
       router.post('/directory/search',directorySearch);
       router.get('/directory',async(req,res)=>{
-        const {after,limit}=z.strictObject({limit:z.coerce.number().int().min(1).max(2000).default(500),after:z.string().regex(/^[a-f0-9]{24}$/).optional()}).parse(req.query);
+        const {after,limit}=z.strictObject({limit:z.coerce.number().int().min(1).max(20000).default(500),after:z.string().regex(/^[a-f0-9]{24}$/).optional()}).parse(req.query);
         const {byId:partById,filter}=await assignedDirectory(partFilter(req.account));
         if(!filter.$or.length)return res.json({items:[],next:null});
         if(after)filter._id={$gt:new mongoose.Types.ObjectId(after)};
-        const rows=await Voter.find(filter).sort({_id:1}).limit(limit+1).maxTimeMS(8000).select('sr_no epic_no name_hi name_en relation_type relation_name_hi relation_name_en house_no age age_group gender section address ward prabhag gat village colony page_no part_id').lean();
-        const items=rows.slice(0,limit).map(row=>{
+        const query=Voter.find(filter).sort({_id:1}).limit(limit+1).maxTimeMS(8000).select('sr_no epic_no name_hi name_en relation_type relation_name_hi relation_name_en house_no age age_group gender section address ward prabhag gat village colony page_no part_id').lean();
+        function directoryRow(row){
           const part=partById.get(String(row.part_id));
           return {id:row._id,sr_no:row.sr_no,epic_no:row.epic_no||'',name_hi:row.name_hi||'',name_en:row.name_en||'',relation_type:row.relation_type||'',relation_name_hi:row.relation_name_hi||'',relation_name_en:row.relation_name_en||'',house_no:row.house_no||'',age:row.age??null,age_group:row.age_group||'',gender:row.gender||'',section:row.section||'',address:row.address||'',ward:row.ward||'',prabhag:row.prabhag||'',gat:row.gat||'',village:row.village||'',colony:row.colony||'',page_no:row.page_no??null,part_no:part?.part_no??null,polling_station_name:part?.polling_station_name||'',polling_station_address:part?.polling_station_address||''};
-        });
+        }
+        if(limit>2000){
+          // Serialize one small block at a time even when several phones sync together.
+          const cursor=query.cursor({batchSize:500});
+          async function* chunks(){
+            let block='{"items":[', count=0, lastId=null, next=null;
+            try {
+              for await(const row of cursor){
+                if(count===limit){next=lastId;break;}
+                block+=(count?',':'')+JSON.stringify(directoryRow(row));
+                lastId=row._id;
+                count++;
+                if(count%128===0){yield block;block='';}
+              }
+              yield block+'],"next":'+JSON.stringify(next)+'}';
+            } finally {await cursor.close();}
+          }
+          res.vary('Accept-Encoding').type('application/json');
+          if(req.acceptsEncodings('gzip','identity')==='gzip'){
+            res.set('Content-Encoding','gzip');
+            return pipeline(chunks(),createGzip({level:1}),res);
+          }
+          return pipeline(chunks(),res);
+        }
+        const rows=await query;
+        const items=rows.slice(0,limit).map(directoryRow);
         const page={items,next:rows.length>limit?rows[limit-1]._id:null};
         res.vary('Accept-Encoding');
         if(items.length<32 || req.acceptsEncodings('gzip','identity')!=='gzip')return res.json(page);
@@ -208,7 +234,8 @@ export function buildApp({adminOrigin,clientOrigin}){
     }
   }
   app.use((_req,res)=>res.status(404).json({error:'not_found'}));
-  app.use((err,_req,res,_next)=>{
+  app.use((err,_req,res,next)=>{
+    if(res.headersSent || res.destroyed)return next(err);
     const invalid=err instanceof z.ZodError || err.type==='entity.parse.failed';
     if(err.publicError==='key_pool_full')return res.status(409).json({error:'key_pool_full'});
     if(err.code===11000)return res.status(409).json({error:'duplicate'});
