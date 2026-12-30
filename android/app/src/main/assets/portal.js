@@ -1,5 +1,5 @@
 (() => {
-  if (window.top !== window || location.pathname !== '/') return;
+  if (window.top !== window || location.pathname !== '/mobile-shell/index.html') return;
   window.addEventListener('message', event => {
     if (event.data !== 'matdaan-native' || !event.ports.length) return;
     const port = event.ports[0];

@@ -18,7 +18,7 @@ const roles={
   admin:{owner:Admin,sessions:AdminSession},client:{owner:Client,sessions:ClientSession}
 };
 const loginAdmin=z.strictObject({email:z.email().max(254),password:z.string().min(1).max(72)});
-const loginClient=z.strictObject({key:z.string().trim().toUpperCase().regex(/^[A-F0-9]{20}$/)});
+const loginClient=z.strictObject({key:z.string().regex(/^[0-9]{4}$/)});
 const denial=res=>res.status(401).json({error:'access_denied'});
 export function buildApp({adminOrigin,clientOrigin}){
   const localDev=/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(clientOrigin);
@@ -40,6 +40,7 @@ export function buildApp({adminOrigin,clientOrigin}){
   }
   const app=express();
   const origins={admin:adminOrigin,client:clientOrigin};
+  if(process.env.RENDER==='true') app.set('trust proxy',1);
   app.disable('x-powered-by');
   app.use(helmet({referrerPolicy:{policy:'no-referrer'}}));
   app.use((req,res,next)=>{res.set('Cache-Control','no-store');next();});
