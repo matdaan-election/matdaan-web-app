@@ -7,10 +7,17 @@ android {
         applicationId 'in.matdaan.client'
         minSdk 24
         targetSdk 35
-        versionCode 2
-        versionName '1.1'
+        versionCode 4
+        versionName '1.3'
     }
     buildTypes {
         debug { applicationIdSuffix '.preview' }
     }
 }
+
+def shellAssets = layout.buildDirectory.dir('generated/matdaanAssets')
+android.sourceSets.main.assets.srcDir(shellAssets)
+tasks.register('packagePortal', Exec) {
+    commandLine 'python3', rootProject.file('package-shell.py'), shellAssets.get().asFile
+}
+tasks.named('preBuild').configure { dependsOn 'packagePortal' }

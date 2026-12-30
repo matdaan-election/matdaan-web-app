@@ -30,17 +30,12 @@ try:
                 received.append(route.request.post_data_json)
                 route.fulfill(status=401, content_type="application/json", body="{}")
             page.route("**/api/v1/client/auth/login", activation)
-            fixture_link = "a" * 43
-            for suffix in ("", "%20Key:%200042", "Key:0042"):
-                page.goto(f"http://127.0.0.1:{port}/#access={fixture_link}{suffix}")
-                expect(page).to_have_url(re.compile(r"/$"))
-                page.locator("#key").fill("0042")
-                with page.expect_response(lambda r: r.url.endswith("/auth/login")):
-                    page.get_by_role("button", name="Sign in /").click()
-                assert received[-1] == {"key":"0042","access":fixture_link}
-                assert "#" not in page.url
-            page.goto(f"http://127.0.0.1:{port}/#access=truncated")
-            expect(page.locator("#status")).to_contain_text("incomplete")
+            code = "0042"
+            page.goto(f"http://127.0.0.1:{port}/")
+            page.locator("#key").fill(code)
+            with page.expect_response(lambda r: r.url.endswith("/auth/login")):
+                page.get_by_role("button", name="Sign in /").click()
+            assert received[-1] == {"key":code}
             page.unroute("**/api/v1/client/auth/login")
             survey = {"fields":[{"name":"reported_shifted","type":"checkbox","label":"Reported shifted"},{"name":"support_status","type":"select","label":"Support status","options":["Supporter","Neutral","Opposed"]},{"name":"notes","type":"textarea","label":"Notes"}],"history":[]}
             pending_pages = []
@@ -85,30 +80,22 @@ try:
                 data = {"items":[{"id":"0123456789abcdef01234567","part_no":2,"sr_no":12,"name_en":"Fixture","relation_name_en":"Relative fixture","section":"Shanti Colony","address":"Cedar Road","house_no":"18A"}],"next":None}
                 take_page().fulfill(status=200,content_type="application/json",body=json.dumps(data))
             page.route("**/api/v1/client/**",directory)
-            page.goto(f"http://127.0.0.1:{port}/#access={fixture_link}")
-            page.locator("#key").fill("0042")
+            page.evaluate("localStorage.setItem('matdaan-signed-out','1')")
+            page.goto(f"http://127.0.0.1:{port}/")
+            page.locator("#key").fill(code)
             page.get_by_role("button",name="Sign in /").click()
             expect(page.locator("#gate")).to_be_hidden()
             expect(page.locator("#dash-total")).to_have_text("1")
-            expect(page.locator("#directory-activity")).to_be_hidden()
-            assert not searches and not pending_pages, "Dashboard requested voter records"
+            expect(page.locator("#sync-progress")).to_be_visible()
+            assert not searches
             page.locator("#workspace-nav [data-go=search]").click()
             expect(page.locator(".voter-card")).to_have_count(1)
             page.locator("#query").fill("shanti")
             expect(page.locator('#results')).to_have_attribute('aria-busy','false')
             assert any(q["query"]=="shanti" for q in searches)
-            assert not pending_pages, "Online search fetched the offline roll"
+            assert len(pending_pages)==1, "Search must work during the first offline page"
             page.locator("#query").fill("")
             page.locator("#workspace-nav [data-go=home]").click()
-            page.locator("#quick-settings").click()
-            with page.expect_request(lambda r:"/directory?limit=2000" in r.url):
-                page.locator("#save-offline").click()
-            expect(page.locator("#sync-progress")).to_be_visible()
-            if width==375:
-                take_page().fulfill(status=503,body="{}")
-                expect(page.locator("#sync-retry")).to_be_visible()
-                with page.expect_request(lambda r:"/directory?limit=2000" in r.url):
-                    page.locator("#sync-retry").click()
             release_page()
             expect(page.locator("#directory-activity")).to_be_hidden()
             assert page.evaluate("document.fonts.check('400 16px \"Font Awesome 7 Free\"')")
@@ -193,7 +180,7 @@ try:
                 expect(page.locator("#gate")).to_be_visible()
                 assert page.evaluate("readPack().then(pack => pack === null)")
                 assert page.evaluate("withStore('readonly', s => s.get('meta')).then(m => m.sealed && m.locked)")
-                page.locator("#key").fill("0042")
+                page.locator("#key").fill(code)
                 page.get_by_role("button",name="Sign in /").click()
                 expect(page.locator("#gate")).to_be_hidden()
                 expect(page.locator("#dash-total")).to_have_text("1")
@@ -204,8 +191,8 @@ try:
                 revision = "replacement-with-the-same-count"
                 with page.expect_request(lambda r:"/directory/meta" in r.url):
                     page.locator("#refresh-data").click()
-                expect(page.locator("#offline-note")).to_contain_text("Settings")
-                assert not pending_pages, "Refreshing metadata fetched the full replacement roll"
+                expect(page.locator("#offline-note")).to_contain_text("pending")
+                release_page()
                 expect(page.locator("#directory-activity")).to_be_hidden()
             assert not errors,errors
             page.close()

@@ -18,7 +18,7 @@ const roles={
   admin:{owner:Admin,sessions:AdminSession},client:{owner:Client,sessions:ClientSession}
 };
 const loginAdmin=z.strictObject({email:z.email().max(254),password:z.string().min(1).max(72)});
-const loginClient=z.strictObject({key:z.string().regex(/^\d{4}$/),access:z.string().regex(/^[\w-]{43}$/).optional()});
+const loginClient=z.strictObject({key:z.string().regex(/^[0-9]{4}$/)});
 const denial=res=>res.status(401).json({error:'access_denied'});
 export function buildApp({adminOrigin,clientOrigin}){
   const localDev=/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(clientOrigin);
@@ -40,6 +40,7 @@ export function buildApp({adminOrigin,clientOrigin}){
   }
   const app=express();
   const origins={admin:adminOrigin,client:clientOrigin};
+  if(process.env.RENDER==='true') app.set('trust proxy',1);
   app.disable('x-powered-by');
   app.use(helmet({referrerPolicy:{policy:'no-referrer'}}));
   app.use((req,res,next)=>{res.set('Cache-Control','no-store');next();});
@@ -83,12 +84,10 @@ export function buildApp({adminOrigin,clientOrigin}){
         const ok=await bcrypt.compare(password,account?.password_hash??fallbackHash);
         if(!ok || !account?.is_enabled){await Audit.create({action:'admin.login.denied'});return denial(res);}
       }else{
-        const {key,access}=loginClient.parse(req.body);
-        const link = access || readCookie(req,'device');
-        if(!link)return denial(res);
-        account=await owner.findOne({subscription_key_hash:digest(link+'.'+key),is_enabled:true,expires_at:{$gt:new Date()}});
+        const {key}=loginClient.parse(req.body);
+        account=await owner.findOne({subscription_key_hash:digest(key),is_enabled:true,expires_at:{$gt:new Date()}});
         if(!account)return denial(res);
-        res.cookie(cookieName('device'),link,{...cookieOptions,expires:account.expires_at});
+
       }
       const raw=token();
       const expiry=new Date(Math.min(Date.now()+8*3600000,account.expires_at?.getTime()??Infinity));

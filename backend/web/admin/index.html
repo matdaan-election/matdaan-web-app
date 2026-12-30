@@ -82,7 +82,7 @@
       <section data-panel="clients" class="panel" hidden>
         <section class="card" id="client-editor" hidden>
           <h2 id="editor-title">Add client</h2>
-          <p class="subtitle">Choose a saved constituency. A unique four-digit key is assigned when you save.</p>
+          <p class="subtitle">Choose a saved constituency. A unique subscription code is assigned when you save.</p>
           <form id="client-form">
             <label>Constituency / विधानसभा<select id="constituency" required></select></label>
             <label>Banner<input id="banner-file" type="file" accept="image/png,image/jpeg,image/webp"><img id="banner-preview" alt="" hidden></label>
@@ -111,8 +111,6 @@
         <section class="card" id="client-result" hidden>
           <h2>Client access</h2>
           <p>Subscription key · <strong id="result-key"></strong></p>
-          <p id="result-link"></p>
-          <button type="button" id="copy-result">Copy private link</button>
           <button type="button" id="copy-key" class="secondary">Copy key</button>
         </section>
         <section class="card">

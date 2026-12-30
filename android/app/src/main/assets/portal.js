@@ -1,19 +1,18 @@
 (() => {
-  if (window.top !== window || location.pathname !== '/') return;
+  if (window.top !== window || location.pathname !== '/mobile-shell/index.html') return;
   window.addEventListener('message', event => {
     if (event.data !== 'matdaan-native' || !event.ports.length) return;
     const port = event.ports[0];
     const send = (action, fields = {}) => port.postMessage(JSON.stringify({action, ...fields}));
-    const gate = document.getElementById('gate');
-    if (gate && !gate.querySelector('[data-invite]')) {
-      const invite = document.createElement('button');
-      invite.type = 'button';
-      invite.className = 'link-btn';
-      invite.dataset.invite = '';
-      invite.textContent = 'Use private link / निजी लिंक खोलें';
-      invite.onclick = () => send('invite');
-      gate.append(invite);
-    }
+    const shareImage=document.getElementById('slip-whatsapp');
+    if(shareImage) shareImage.onclick=async()=>{
+      try {
+        const blob=await slipBlob();
+        const reader=new FileReader();
+        reader.onload=()=>send('sharePng',{data:reader.result.split(',')[1]});
+        reader.readAsDataURL(blob);
+      } catch { document.getElementById('slip-status').textContent='Could not prepare the image. Please retry.'; }
+    };
     const files = new Map();
     const createUrl = URL.createObjectURL.bind(URL);
     const revokeUrl = URL.revokeObjectURL.bind(URL);

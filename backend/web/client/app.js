@@ -58,7 +58,7 @@ async function readPack(unlockKey) {
     });
   }
   try {
-    const keys = await read(store => store.getAllKeys(IDBKeyRange.bound('chunk-', 'chunk-\uffff')));
+    const keys = await read(store => store.getAllKeys(IDBKeyRange.bound(meta.prefix || 'chunk-', (meta.prefix || 'chunk-')+'\uffff')));
     const records = [];
     const decoder = new TextDecoder();
     for (const key of keys) {
@@ -73,27 +73,6 @@ async function readPack(unlockKey) {
         (!unlockKey && current.locked)) return null;
     return {...current, records};
   } finally { database.close(); }
-}
-
-async function savePack(meta, rows, signal) {
-  const {unlockKey, voters, ...rest} = meta;
-  const chunks = [];
-  for (let i = 0; i < rows.length; i += 2000) {
-    signal.throwIfAborted();
-    const batch = rows.slice(i, i + 2000);
-    if (!unlockKey) { chunks.push(batch); continue; }
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const bytes = await crypto.subtle.encrypt({name:'AES-GCM', iv}, unlockKey, new TextEncoder().encode(JSON.stringify(batch)));
-    chunks.push({iv, bytes});
-  }
-  signal.throwIfAborted();
-  await withStore('readwrite', store => {
-    signal.throwIfAborted();
-    store.clear();
-    store.put({...rest, sealed: Boolean(unlockKey), total:voters, rowCount:rows.length, savedAt:new Date().toISOString()}, 'meta');
-    if (unlockKey) store.put(unlockKey, 'unlock');
-    chunks.forEach((chunk, i) => store.put(chunk, 'chunk-' + String(i).padStart(6,'0')));
-  });
 }
 
 // A signed-out device may retain ciphertext. Discard its usable key and survey drafts.
@@ -139,6 +118,7 @@ async function openVerifiedDirectory(meta, generation) {
   if (reusable && fresh.banner && fresh.banner_version === saved.banner_version) live.bannerUrl=saved.bannerUrl;
   showDirectory(live);
   activity();
+  if (!reusable && navigator.onLine) syncDirectory(meta).catch(()=>{});
   if (fresh.banner && !live.bannerUrl) fetchBanner(fresh).then(url => {
     if (pack===live && url) { live.bannerUrl=url; setBanner(live); }
   }).catch(()=>{});
@@ -321,28 +301,35 @@ function syncDirectory(meta) {
     signal.throwIfAborted();
     if (!meta.unlockKey) throw new Error('Offline storage needs a verified key');
     const banner = fetchBanner(meta, signal).catch(() => null);
-    const rows = [];
-    let after = null;
-    do {
-      const count = rows.length.toLocaleString('en-IN');
-      const total = Number(meta.voters || 0).toLocaleString('en-IN');
-      activity('Loading voters / मतदाता सूची · ' + count + ' / ' + total, rows.length, meta.voters);
-      const page = await api('/directory?limit=2000' + (after ? '&after=' + encodeURIComponent(after) : ''), undefined, signal);
-      rows.push(...page.items);
-      after = page.next;
-    } while (after);
-    activity('Preparing your directory for offline use…', rows.length, meta.voters);
-    const latest = await directoryMeta(signal);
-    if (latest.revision !== meta.revision || latest.client_id !== meta.client_id || rows.length !== meta.voters)
-      throw new Error('Directory changed while saving');
-    meta.bannerUrl = await banner;
-    signal.throwIfAborted();
-    let stored = true;
-    try { await savePack(meta, rows, signal); } catch { stored = false; }
-    signal.throwIfAborted();
-    directoryPending = false;
-    showDirectory({...meta, records:rows, total:meta.voters, offlineSaved:stored});
-    activity(stored ? '' : 'Directory ready. Offline saving failed. Check the free space on this device.', undefined, undefined, !stored);
+    activity('Saving offline copy in the background…',0,meta.voters);
+    const prefix='offline-'+crypto.randomUUID()+'-';
+    let after=null, count=0, index=0, published=false;
+    try {
+      do {
+        const page=await api('/directory?limit=2000'+(after?'&after='+encodeURIComponent(after):''),undefined,signal);
+        const iv=crypto.getRandomValues(new Uint8Array(12));
+        const bytes=await crypto.subtle.encrypt({name:'AES-GCM',iv},meta.unlockKey,new TextEncoder().encode(JSON.stringify(page.items)));
+        await withStore('readwrite',store=>{signal.throwIfAborted();store.put({iv,bytes},prefix+String(index++).padStart(6,'0'));});
+        count+=page.items.length;
+        after=page.next;
+        activity('Saving offline copy · '+count.toLocaleString('en-IN')+' / '+meta.voters.toLocaleString('en-IN'),count,meta.voters);
+      } while(after);
+      const latest=await directoryMeta(signal);
+      if(latest.client_id!==meta.client_id || latest.revision!==meta.revision || count!==meta.voters) throw Error('Directory changed');
+      const {unlockKey,...fresh}=latest;
+      const bannerUrl=await banner;
+      await withStore('readwrite',store=>{
+        signal.throwIfAborted();
+        store.put({...fresh,prefix,sealed:true,rowCount:count,total:count,savedAt:new Date().toISOString(),bannerUrl},'meta');
+        store.put(unlockKey,'unlock');
+      });
+      published=true;
+      if(pack) pack.offlineSaved=true;
+      network();
+    } finally {
+      if(!published) await withStore('readwrite',store=>store.delete(IDBKeyRange.bound(prefix,prefix+'\uffff'))).catch(()=>{});
+    }
+    activity();
   }
   const promise = download().catch(error => {
     if (signal.aborted) return;
@@ -948,9 +935,9 @@ $('slip-whatsapp').onclick = async () => {
       return;
     }
   } catch { /* fall back to text */ }
-  const phone = whatsappNumber();
-  const url = 'https://wa.me/' + (phone ? phone + '?' : '?') + 'text=' + encodeURIComponent(slipText(activeRow) + '\n\n(Image: use Download PNG and attach manually)');
-  window.open(url, '_blank', 'noopener');
+  await downloadSlip();
+  $('slip-status').textContent='PNG downloaded. Attach the image in your messaging app.';
+
 };
 $('logout').onclick = async () => {
   cancelDirectory();
@@ -975,7 +962,7 @@ $('logout').onclick = async () => {
 $('offline-entry').onclick = () => { if (usable(pack)) showDirectory({...pack, records}); };
 $('gate').onsubmit = async event => {
   event.preventDefault();
-  if (invalidLink) { message(linkHelp); return; }
+
   const button = event.target.querySelector('button');
   if (button.disabled) return;
   const generation = ++sessionGeneration;
@@ -985,8 +972,8 @@ $('gate').onsubmit = async event => {
   $('gate-progress').hidden = false;
   message('');
   try {
-    await api('/auth/login', {key: $('key').value.trim(), ...(accessLink ? {access:accessLink} : {})});
-    accessLink = null;
+    await api('/auth/login', {key: $('key').value.trim()});
+
     try { localStorage.removeItem('matdaan-signed-out'); } catch {}
     onlineSession = true;
     watchSession();
@@ -1005,7 +992,7 @@ $('gate').onsubmit = async event => {
     }
     $('gate').reset();
   } catch (error) {
-    message(error.status === 401 || error.status === 400 ? 'Open your private client link and enter its four-digit key.' : 'Sign-in could not be completed. Try again.');
+    message(error.status === 401 || error.status === 400 ? 'Check your subscription code or contact your administrator.' : 'Matdaan could not reach the sign-in service. Please retry in a moment.');
   } finally {
     button.disabled = false;
     $('gate').removeAttribute('aria-busy');
@@ -1015,7 +1002,7 @@ $('gate').onsubmit = async event => {
 function network() {
   $('net').textContent = navigator.onLine ? 'Online' : 'Offline';
   $('net').className = navigator.onLine ? 'net-pill' : 'net-pill offline';
-  if (pack?.remote) $('offline-note').textContent = pack.offlineSaved ? 'Online search · offline copy saved' : 'Online search · save an offline copy in Settings';
+  if (pack?.remote) $('offline-note').textContent = pack.offlineSaved ? 'Online search · offline copy saved' : 'Online search · offline copy pending';
   else if (pack) $('offline-note').textContent = directoryPending ? '' : pack.offlineSaved === false ? 'Available for this session.' : navigator.onLine ? 'डेटा इस डिवाइस पर सहेजा गया है · offline उपलब्ध' : 'ऑफ़लाइन मोड · सहेजी गई सूची';
 }
 window.addEventListener('online', network);
@@ -1026,20 +1013,8 @@ window.addEventListener('offline', async () => {
   const saved=await readPack().catch(()=>null);
   if (pack===current && !navigator.onLine && usable(saved) && saved.revision===current.revision) showDirectory(saved);
 });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
-// Pasting a private link into an already-open portal can be a hash-only navigation.
-window.addEventListener('hashchange', () => {
-  if (new URLSearchParams(location.hash.slice(1)).has('access')) location.reload();
-});
-const incoming = new URL(location.href);
-const accessValues = new URLSearchParams(incoming.hash.slice(1)).getAll('access');
-// Older admin panels copied a URL and a labelled key together.
-let accessLink = accessValues.length === 1
-  ? /^([A-Za-z0-9_-]{43})(?:\s*Key:\s*[0-9]{4})?$/i.exec(accessValues[0].trim())?.[1]
-  : null;
-const invalidLink = accessValues.length > 0 && !accessLink;
-const linkHelp = 'This private link is incomplete. Copy the private link again from your administrator.';
-if (incoming.search || incoming.hash) history.replaceState(null, '', location.pathname);
+if (!location.pathname.startsWith('/mobile-shell/') && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if (location.hash || location.search) history.replaceState(null,'',location.pathname);
 network();
 window.addEventListener('storage', event => {
   if (event.key === 'matdaan-signed-out' && event.newValue === '1') {
@@ -1051,17 +1026,17 @@ window.addEventListener('storage', event => {
 let signedOut = false;
 try { signedOut = localStorage.getItem('matdaan-signed-out') === '1'; } catch {}
 const startupGeneration = sessionGeneration;
-if (!invalidLink && !accessLink) {
+{
   $('gate-progress').textContent = 'Opening workspace / पोर्टल खुल रहा है…';
   $('gate-progress').hidden = false;
 }
 async function restoreSession() {
-  if (invalidLink || accessLink || signedOut) {
-    showGate(invalidLink ? linkHelp : '');
+  if (signedOut) {
+    showGate();
     return;
   }
   try {
-    await api('/session');
+    await api('/session',undefined,AbortSignal.timeout?.(8000));
     if (startupGeneration !== sessionGeneration) return;
     onlineSession = true;
     watchSession();
@@ -1077,7 +1052,7 @@ async function restoreSession() {
     const saved = await readPack().catch(() => null);
     if (startupGeneration !== sessionGeneration) return;
     if (usable(saved)) showDirectory(saved);
-    else if ($('app').hidden) showGate('Connect to open your directory.');
+    else if ($('app').hidden) showGate('The service is temporarily unavailable. First sign-in needs a connection.');
   }
 }
 restoreSession().finally(() => {

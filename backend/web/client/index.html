@@ -47,8 +47,8 @@
     <form id="gate" class="gate-card card">
       <div class="gate-icon"><i class="fa-regular fa-id-badge" aria-hidden="true"></i></div>
       <h2>Welcome to Matdaan</h2>
-      <p class="subtitle">Open your private link and enter your four-digit key.</p>
-      <label>Subscription key<input id="key" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required name="key" autocomplete="off" spellcheck="false"></label>
+      <p class="subtitle">Enter the four-digit subscription code from your administrator.</p>
+      <label>Subscription key<input id="key" inputmode="numeric" pattern="[0-9]{4}" minlength="4" maxlength="4" required name="key" autocomplete="off" spellcheck="false"></label>
       <button id="enter" type="submit">Sign in / प्रवेश करें <i class="fa-regular fa-circle-right" aria-hidden="true"></i></button><p id="gate-progress" class="loading-line" role="status" hidden></p>
       <button id="offline-entry" class="secondary" type="button" hidden>Open saved directory</button>
     </form>

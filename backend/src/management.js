@@ -55,11 +55,7 @@ export function management(clientOrigin){
   router.use((req,res,next)=>req.account.role==='owner'?next():res.sendStatus(403));
   router.post('/voters/slip-grants',issueSlipCode);
   router.post('/media',express.json({limit:'1500kb'}),saveImage);
-  const accessUrl = access => clientOrigin + '/#access=' + access;
-  async function issueKey(session) {
-    const used = await Client.distinct('subscription_key', {}, {session});
-    return clientCredentials(used);
-  }
+
   function future(value){
     const date=new Date(value);
     if(Number.isNaN(date.getTime())||date<=new Date())reject();
@@ -69,14 +65,14 @@ export function management(clientOrigin){
   router.get('/survey-fields',(_req,res)=>res.json(surveyFields));
   const details={survey_fields:selectedFields.optional(),survey_enabled:z.boolean().optional(),client_name:label,expires_at:z.iso.datetime(),campaign_title:z.string().trim().max(200).optional(),helpline:z.string().trim().max(40).optional()};
   async function buildClient(session,assembly,input){
-    const keys = await issueKey(session);
+    const keys = clientCredentials(await Client.distinct('subscription_key',{}, {session}));
     const [doc] = await Client.create([{
       ...ancestry(assembly,'vidhan_sabha_id'), ...keys,
       survey_fields:input.survey_fields,survey_enabled:input.survey_enabled===true,client_name:input.client_name, expires_at:future(input.expires_at),
       campaign_title:input.campaign_title||'', helpline:input.helpline||'',
       part_access_mode:'all', assigned_part_ids:[], is_enabled:true
     }],{session});
-    return {doc,key:keys.subscription_key,access_url:accessUrl(keys.access_token)};
+    return {doc,key:keys.subscription_key};
   }
   router.get('/constituencies',async(req,res)=>{
     const rows=await Assembly.find({is_active:true}).select('name_en name_hi ac_number state_id city_id').sort({name_en:1}).limit(500).lean();
@@ -96,7 +92,7 @@ export function management(clientOrigin){
     const rows=await Client.find(after?{_id:{$gt:after}}:{}).select('survey_fields survey_enabled client_name is_enabled expires_at subscription_key access_token vidhan_sabha_id campaign_title helpline adv_banner_enabled').sort({_id:1}).limit(101).lean();
     const assemblies=await Assembly.find({_id:{$in:rows.map(row=>row.vidhan_sabha_id)}}).select('name_en name_hi ac_number').lean();
     const byId=new Map(assemblies.map(row=>[String(row._id),row]));
-    res.json({items:rows.slice(0,100).map(({access_token,...row})=>({...row,access_url:access_token?accessUrl(access_token):null,constituency:byId.get(String(row.vidhan_sabha_id))||null})),next:rows.length>100?rows[99]._id:null});
+    res.json({items:rows.slice(0,100).map(({access_token,...row})=>({...row,constituency:byId.get(String(row.vidhan_sabha_id))||null})),next:rows.length>100?rows[99]._id:null});
   });
   router.get('/clients/:id/media/:kind',async(req,res)=>{
     const clientId=id.parse(req.params.id);
@@ -164,8 +160,8 @@ export function management(clientOrigin){
     await mutate(req,res,'client.create',async session=>{
       const assembly=await Assembly.findOne({_id:parent,is_active:true}).session(session);
       if(!assembly)reject();
-      const {doc,key,access_url}=await buildClient(session,assembly,data);
-      return {target:doc._id,body:{id:doc._id,key,access_url}};
+      const {doc,key}=await buildClient(session,assembly,data);
+      return {target:doc._id,body:{id:doc._id,key}};
     });
   });
   router.post('/clients/:id/profile',async(req,res)=>{
@@ -176,7 +172,7 @@ export function management(clientOrigin){
       const $set={};
       for(const field of ['client_name','campaign_title','helpline','survey_enabled','survey_fields'])if(input[field]!==undefined)$set[field]=input[field];
       if(input.expires_at)$set.expires_at=new Date(input.expires_at);
-      if(input.rotate_key)Object.assign($set,await issueKey(session));
+      if(input.rotate_key)Object.assign($set,clientCredentials(await Client.distinct('subscription_key',{}, {session})));
       if(input.parent){
         const assembly=await Assembly.findOne({_id:input.parent,is_active:true}).session(session);
         if(!assembly)reject();
@@ -187,7 +183,7 @@ export function management(clientOrigin){
       if(input.rotate_key||input.parent)update.$inc={session_version:1};
       const result=await Client.updateOne({_id:clientId},update,{session});
       if(!result.matchedCount)reject();
-      return {target:clientId,body:{updated:true,id:clientId,...(input.rotate_key?{key:$set.subscription_key,access_url:accessUrl($set.access_token)}:{})}};
+      return {target:clientId,body:{updated:true,id:clientId,...(input.rotate_key?{key:$set.subscription_key}:{})}};
     });
   });
   router.post('/clients/:id/clone',async(req,res)=>{
@@ -197,21 +193,21 @@ export function management(clientOrigin){
       const source=await Client.findById(sourceId).session(session);
       const assembly=source?await Assembly.findById(source.vidhan_sabha_id).session(session):null;
       if(!assembly)reject();
-      const {doc,key,access_url}=await buildClient(session,assembly,input);
+      const {doc,key}=await buildClient(session,assembly,input);
       const assets=await Asset.find({client_id:source._id}).session(session);
       if(assets.length)await Asset.create(assets.map(asset=>({client_id:doc._id,kind:asset.kind,bytes:asset.bytes})),{session});
       if(source.adv_banner_url||source.logo_url)await Client.updateOne({_id:doc._id},{$set:{adv_banner_enabled:Boolean(source.adv_banner_enabled),adv_banner_url:source.adv_banner_url,logo_url:source.logo_url}},{session});
-      return {target:doc._id,body:{id:doc._id,key,access_url}};
+      return {target:doc._id,body:{id:doc._id,key}};
     });
   });
   router.post('/clients/:id/access',async(req,res)=>{
     const clientId=id.parse(req.params.id);
     const {action}=z.strictObject({action:z.enum(['rotate','disable','enable'])}).parse(req.body);
     await mutate(req,res,'client.'+action,async session=>{
-      const update=action==='rotate'?await issueKey(session):{is_enabled:action==='enable'};
+      const update=action==='rotate'?clientCredentials(await Client.distinct('subscription_key',{}, {session})):{is_enabled:action==='enable'};
       const result=await Client.updateOne({_id:clientId},{$set:update,$inc:{session_version:1}},{session});
       if(!result.matchedCount)reject();
-      return {target:clientId,body:action==='rotate'?{key:update.subscription_key,access_url:accessUrl(update.access_token)}:{updated:true}};
+      return {target:clientId,body:action==='rotate'?{key:update.subscription_key}:{updated:true}};
     });
   });
   router.post('/clients/:id/delete',async(req,res)=>{
