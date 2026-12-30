@@ -27,7 +27,7 @@ export async function indexExistingVoters() {
   }
 }
 
-async function assignedDirectory(scope) {
+export async function assignedDirectory(scope) {
   const parts = await Part.find(scope).select('part_no active_import_id polling_station_name polling_station_address').lean();
   const byId = new Map(parts.map(p => [String(p._id),p]));
   const imports = new Map();
